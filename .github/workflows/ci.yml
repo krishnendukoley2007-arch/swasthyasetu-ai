@@ -58,3 +58,34 @@ jobs:
           args: README.md --verbose --no-progress --exclude-mail
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  firmware-and-scripts:
+    name: Firmware DSP, Web Tools & ARB Parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Verify ARB translation key parity
+        run: |
+          python -c "import json, sys; en=json.load(open('lib/l10n/app_en.arb',encoding='utf-8')); hi=json.load(open('lib/l10n/app_hi.arb',encoding='utf-8')); bn=json.load(open('lib/l10n/app_bn.arb',encoding='utf-8')); ek={k for k in en if not k.startswith('@')}; hk={k for k in hi if not k.startswith('@')}; bk={k for k in bn if not k.startswith('@')}; miss_hi=sorted(ek-hk); miss_bn=sorted(ek-bk); print('HI missing:', miss_hi, 'BN missing:', miss_bn); sys.exit(1 if (miss_hi or miss_bn) else 0)"
+
+      - name: Check Web Workstation & OLED Simulator JS syntax
+        run: |
+          node -e "const fs=require('fs'); global.window={}; require('./website/risk-engine.js'); for (const p of ['tools/oled_simulator.html','tools/ecg_dashboard.html']) { const h=fs.readFileSync(p,'utf8'); const m=h.match(/<script>([\s\S]*?)<\/script>/g); new Function(m[m.length-1].replace(/^<script>|<\/script>$/g,'')); } console.log('JS OK');"
+
+      - name: Run native ESP32 DSP unit tests
+        run: |
+          pip install --quiet platformio
+          pio test -d firmware/SSAI_SENSE_final -e native

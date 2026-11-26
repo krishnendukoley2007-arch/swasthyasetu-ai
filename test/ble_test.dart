@@ -227,6 +227,24 @@ void main() {
       expect(BleProtocol.bpConfidenceLabel(2), 'HIGH');
     });
 
+    test(
+      'unmeasured BP payload does not promote sysState byte 15 into BP confidence',
+      () {
+        for (final mode in [1, 2, 3, 4]) {
+          final frame = BleProtocol.parseTelemetry(
+            telemetryFrame(
+              pttMs: 0,
+              systolic: 0,
+              diastolic: 0,
+              bpConfidence: mode,
+            ),
+          )!;
+          expect(frame.sysState, mode);
+          expect(frame.sample.bpConfidence, 'EXPERIMENTAL');
+        }
+      },
+    );
+
     test('battery and quality are clamped into their declared ranges', () {
       final frame = BleProtocol.parseTelemetry(
         telemetryFrame(battery: 200, quality: 200),

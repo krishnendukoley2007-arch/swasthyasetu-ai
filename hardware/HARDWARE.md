@@ -277,6 +277,9 @@ multimeter *before* connecting it to the ESP32** — it ships anywhere from 5 V 
 | 5, 14, 23 | — | — | — | spare | 5 is a strapping pin; prefer 14/23 first |
 | 0, 1, 3, 12, 15 | reserved | — | boot / console / flash-voltage | **do not use** | see §4 |
 
+> [!NOTE]
+> **Rev-B Field Enclosure Addendum (`firmware/SSAI_SENSE_final` v3.0.0):** The current Rev-B enclosure firmware replaces the two-button (`GPIO32`/`13`) + `CHRG` (`GPIO4`) baseline with a **3-button active-LOW UI + passive buzzer + 180°-rotated OLED (`OLED_ROTATION 2`)**: `BTN1 START/STOP = GPIO12` (wired strictly switch-to-GND with NO external pull-up so boot-strapping stays safe), `BTN2 NEXT/HOME = GPIO13` (physical right), `BTN3 BACK/MUTE = GPIO14` (physical left), and `BUZZER = GPIO25`. When building from scratch on a blank PCB, follow the §6.1 `GPIO32`/`13` schematic; when flashing Rev-B field enclosures, use the Rev-B pinout documented at the top of `SSAI_SENSE_final.ino`.
+
 ### 6.2 Net-by-net wiring — U1 ESP32 DevKit V1
 
 | From (ESP32 DevKit pin) | To | Wire colour |
@@ -1147,7 +1150,7 @@ are what separate a project from a prototype.
 | SpO₂ wildly wrong on one person | Uncalibrated curve + skin-tone bias | §9.3; report the error honestly |
 | Temperature reads 5 °C low | Distance too great, or 90° FOV averaging in cool air | 2–3 cm, perpendicular; set emissivity 0.98 |
 | App never lists the device | Name doesn't match the filter, or service UUID absent from the advertisement | Advertise `SSAI-SENSE-01` **and** the `…0001` UUID (§14.4) |
-| Telemetry arrives but nothing renders | Frame is not exactly 20 bytes (struct padding) or version ≠ 1 | `static_assert(sizeof(telemetry_frame_t) == 20)` |
+| Telemetry arrives but nothing renders | Frame is not exactly 20 bytes (struct padding) or version ≠ 1 | Verify 20-byte `tx_telemetry` layout against `test/ble_test.dart` |
 | ECG stream connects but draws nothing | > 8 samples per frame — payload exceeds the 20-byte MTU limit | §14.3 |
 | ECG shows constant gap warnings | Sequence number not incrementing, or notify queue overflowing | Increment on every frame; check the connection interval is ≤ 30 ms |
 | Deep sleep draws 5 mA | A sensor was not shut down, or the OLED is still on | §17.3; the AD8232 `SDN` and MAX30102 shutdown are the usual culprits |

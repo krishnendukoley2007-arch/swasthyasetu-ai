@@ -1,7 +1,5 @@
 import 'dart:math' as math;
-import 'package:flutter/foundation.dart';
 
-@immutable
 class BpEstimate {
   final int systolic;
   final int diastolic;
@@ -18,7 +16,6 @@ class BpEstimate {
   bool get isValid => systolic > 0 && diastolic > 0;
 }
 
-@immutable
 class GlucoseEstimate {
   final int glucoseMgDl;
   final String confidence;

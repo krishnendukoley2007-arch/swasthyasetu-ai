@@ -158,7 +158,7 @@ class TrustProvenanceSheet extends StatelessWidget {
               icon: Icons.bluetooth_connected_rounded,
               highlightColor: theme.colorScheme.primary,
               subtitle:
-                  'BLE 20-byte static frame (static_assert sizeof == 20).',
+                  'BLE 20-byte fixed-width binary frame (v1 wire protocol).',
             ),
             const AppSpacing.vsm(),
             _buildInspectorRow(

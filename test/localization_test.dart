@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:swasthyasetu_ai/core/utils/l10n_extensions.dart';
@@ -173,6 +176,34 @@ void main() {
         expect(l10n.symptomDurationText('1-3 days'), isNot('1-3 days'));
         // Anything unrecognised is shown as stored rather than dropped.
         expect(l10n.symptomDurationText('since Tuesday'), 'since Tuesday');
+      },
+    );
+
+    test(
+      'app_hi.arb and app_bn.arb cover every translation key in app_en.arb',
+      () {
+        final en =
+            jsonDecode(File('lib/l10n/app_en.arb').readAsStringSync())
+                as Map<String, dynamic>;
+        final hi =
+            jsonDecode(File('lib/l10n/app_hi.arb').readAsStringSync())
+                as Map<String, dynamic>;
+        final bn =
+            jsonDecode(File('lib/l10n/app_bn.arb').readAsStringSync())
+                as Map<String, dynamic>;
+
+        final enKeys = en.keys.where((k) => !k.startsWith('@')).toSet();
+        expect(
+          enKeys.difference(hi.keys.where((k) => !k.startsWith('@')).toSet()),
+          isEmpty,
+          reason: 'Hindi ARB has missing keys falling back silently to English',
+        );
+        expect(
+          enKeys.difference(bn.keys.where((k) => !k.startsWith('@')).toSet()),
+          isEmpty,
+          reason:
+              'Bengali ARB has missing keys falling back silently to English',
+        );
       },
     );
   });

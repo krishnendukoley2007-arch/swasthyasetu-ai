@@ -43,14 +43,21 @@ class _EdgeAiBenchmarkScreenState extends ConsumerState<EdgeAiBenchmarkScreen> {
     if (_selectedProfileIndex < EdgeAiService.benchmarkProfiles.length) {
       samples = EdgeAiService.benchmarkProfiles[_selectedProfileIndex].samples;
     } else {
-      // Live ESP32 BLE stream or fallback
+      // Live ESP32 BLE stream — never fall back silently to synthetic records
       final bleLink = ref.read(bleServiceProvider);
       final captured = bleLink.capturedEcg;
-      if (captured.length >= 128) {
-        samples = captured.sublist(captured.length - 128);
-      } else {
-        samples = EdgeAiService.record100Nsr.samples;
+      if (captured.length < EdgeAiService.kMinWindowSamples) {
+        if (mounted) {
+          setState(() {
+            _evaluation = null;
+            _evaluating = false;
+          });
+        }
+        return;
       }
+      samples = captured.sublist(
+        captured.length - EdgeAiService.kMinWindowSamples,
+      );
     }
 
     final eval = await aiService.evaluateDetailedWindow(ecgSamples: samples);
@@ -107,13 +114,38 @@ class _EdgeAiBenchmarkScreenState extends ConsumerState<EdgeAiBenchmarkScreen> {
               const SizedBox(height: AppTheme.spacingMd),
             ],
 
-            // 4. Reconstruction Visualizer Card
+            // 4. Reconstruction Visualizer Card (or honest unmeasured state in Live mode)
             if (_evaluation != null) ...[
               _buildVisualizerCard(theme, _evaluation!),
               const SizedBox(height: AppTheme.spacingMd),
 
               // 5. Hardware Latency & Inference Telemetry Metrics
               _buildMetricsGrid(theme, _evaluation!),
+              const SizedBox(height: AppTheme.spacingMd),
+            ] else if (isLiveSelected) ...[
+              AppCard(
+                padding: const EdgeInsets.all(AppTheme.spacingMd),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'No Live Samples Captured (—)',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: AppTheme.spacingXs),
+                    Text(
+                      'Waiting for at least ${EdgeAiService.kMinWindowSamples} '
+                      'live ECG samples from SSAI-SENSE-01. Synthetic benchmarks '
+                      'are never substituted for a live hardware stream.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: AppTheme.spacingMd),
             ],
 

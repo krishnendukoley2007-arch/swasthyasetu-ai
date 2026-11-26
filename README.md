@@ -7,9 +7,9 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-1.5.1%20%28build%2010%29-2563eb?style=for-the-badge)](pubspec.yaml)
+[![Version](https://img.shields.io/badge/version-1.5.0%20%28build%207%29-2563eb?style=for-the-badge)](pubspec.yaml)
 [![Platform](https://img.shields.io/badge/Android-8.0%2B%20%7C%20Wear%20OS%20%7C%20Web%20%7C%20ESP32-3ddc84?style=for-the-badge&logo=android&logoColor=white)](pubspec.yaml)
-[![Tests](https://img.shields.io/badge/tests-583%20passing-16a34a?style=for-the-badge)](test/)
+[![Tests](https://img.shields.io/badge/tests-587%20passing-16a34a?style=for-the-badge)](test/)
 [![Linter](https://img.shields.io/badge/flutter%20analyze-0%20issues-brightgreen?style=for-the-badge)](lib/)
 [![Qualcomm 26181](https://img.shields.io/badge/Qualcomm%20Contest-Problem%2026181-orange?style=for-the-badge)](https://github.com/krishnendukoley2007-arch/swasthyasetu-ai)
 [![Live Web Dashboard](https://img.shields.io/badge/live%20workstation-Netlify-00ad9f?style=for-the-badge&logo=netlify&logoColor=white)](https://prismatic-sfogliatella-1e040e.netlify.app/)
@@ -90,7 +90,7 @@
 - [🧠 Grounded Gemini AI & Clinical Engine](#7--grounded-google-gemini-online-ai-personalized--non-alarmist)
 - [📡 Disaster Offline SOS Beaconing (Mesh Planned)](#8--disaster-offline-sos-beaconing-mesh-planned)
 - [🔌 Flash the Firmware](#-flash-the-firmware)
-- [🧪 Quality Invariants & 583 Tests](#-automated-testing--quality-invariants)
+- [🧪 Quality Invariants & 587 Tests](#-automated-testing--quality-invariants)
 
 </td>
 </tr>
@@ -173,7 +173,7 @@ The compiled release packages are ready for instant download and field installat
 
 | | Invariant | Real-World Implementation |
 |:--:|:---|:---|
-| 🔒 | **Release & Debug Signing** | Built with Android release optimization (R8 code shrinking, resource stripping). When installing outside Google Play, Android will display standard package installer prompts. |
+| 🔒 | **Release & Debug Signing** | Currently signed with the default Android debug keystore and `isMinifyEnabled = false` in `android/app/build.gradle.kts` for fast field sideloading. For Play Store distribution, supply a dedicated upload keystore and enable R8 minification. |
 | 🧪 | **Hardware Simulation Fallback** | A phone by itself cannot measure optical PPG or Lead I bio-potentials. Without the **SSAI-SENSE** hardware connected via BLE, the app operates in an interactive **`🧪 DEMO`** mode. Under our architectural invariants, demo data can **never** masquerade as real diagnostic measurements. |
 
 </details>
@@ -272,26 +272,29 @@ The **SSAI-SENSE-01** diagnostic circuit integrates clinical-grade biopotential 
 | **Optical PPG / SpO₂** | `MAX30102` | Dual-wavelength optical sensor (660 nm Red / 880 nm Infrared) on dedicated I²C bus. Derives photoplethysmogram, Heart Rate, and SpO₂ via AC/DC ratio-of-ratios. |
 | **Infrared Temperature** | `MLX90614` (GY-906) | Factory-calibrated medical thermopile sensor on primary I²C bus (`0x5A`) reading core body and ambient skin temperature without cross-contamination. |
 | **Fall & Motion IMU** | `MPU6050` (Schematic) / Phone IMU (Live) | 6-axis accelerometer & gyroscope is designed into the circuit schematic/BOM, but firmware integration is pending. Fall detection currently runs live on the smartphone's built-in accelerometer via `sensors_plus`. |
-| **Display & User Input**| `SSD1306` + `TTP223` | 0.96" 128×64 I²C OLED display (`0x3C`) with active-LOW capacitive touch trigger on `GPIO4`. |
+| **Display & User Input**| `SSD1306` + 3 Push Buttons + Buzzer | 0.96" 128×64 I²C OLED display (`0x3C`, rotated 180° in Rev-B), active-LOW `BTN1/2/3` navigation on `GPIO12/13/14`, and piezo audio buzzer on `GPIO25`. |
 
 </details>
 
 <div align="center">
 
-### 🔌 Complete Hardware Pinout Map
+### 🔌 Complete Hardware Pinout Map (Rev-B Firmware Baseline)
 
 | ESP32 Pin | Connected Subsystem | Signal Function | Firmware Configuration |
 |:---|:---|:---|:---|
 | `GPIO36` (VP / ADC1_0) | AD8232 ECG | Analog ECG Output | Sampled at 250 Hz via non-blocking hardware timer |
-| `GPIO39` (VN / ADC1_3) | AD8232 ECG | LO+ (Lead-Off Detect) | Digital Input — Hardware lead-off comparator (dry electrode bypass in progress) |
-| `GPIO34` (ADC1_CH6) | AD8232 ECG | LO− (Lead-Off Detect) | Digital Input — Hardware lead-off comparator (dry electrode bypass in progress) |
+| `GPIO39` (VN / ADC1_3) | AD8232 ECG | LO+ (Lead-Off Detect) | Digital Input — Hardware lead-off comparator |
+| `GPIO34` (ADC1_CH6) | AD8232 ECG | LO− (Lead-Off Detect) | Digital Input — Hardware lead-off comparator |
 | `GPIO18` | AD8232 ECG | SDN (Shutdown Pin) | Digital Output — Driven HIGH to enable front-end |
-| `GPIO4` | TTP223 Capacitive Touch | Touch Output | Digital Input (Active LOW) — Initiates screening session |
+| `GPIO12` | BTN1 (`START / STOP`) | Push Button 1 (Active LOW) | Switch to GND **only** (`INPUT_PULLUP`, never external pull-up on strapping pin) |
+| `GPIO13` | BTN2 (`NEXT / HOME`) | Push Button 2 (Active LOW) | Physical right navigation button (`INPUT_PULLUP`) |
+| `GPIO14` | BTN3 (`BACK / MUTE`) | Push Button 3 (Active LOW) | Physical left navigation / sound mute toggle (`INPUT_PULLUP`) |
+| `GPIO25` | Piezo Buzzer | Passive Buzzer PWM | Driven at 2–3.1 kHz via LEDC by Core-1 non-blocking audio task |
 | `GPIO21` / `GPIO22` | I²C Bus 0 | SDA / SCL | Connects SSD1306 OLED (`0x3C`), MLX90614 (`0x5A`); MPU6050 on schematic |
 | `GPIO26` / `GPIO27` | I²C Bus 1 | SDA / SCL | Dedicated bus for MAX30102 to isolate 1.8V logic pull-ups |
-| `GPIO33` | MPU6050 IMU (Schematic) | INT (Motion Interrupt) | Reserved on PCB for hardware motion interrupt; firmware driver pending |
+| `GPIO33` | MPU6050 IMU (Schematic) | INT (Motion Interrupt) | Reserved on PCB schematic for hardware motion interrupt |
 | `GPIO35` (ADC1_CH7) | Li-Po Voltage Divider | Battery Sense | Calibrated 100kΩ / 100kΩ divider (3.0 V to 4.2 V) |
-| `GPIO2` | On-Board Blue LED | Status Beacon | Heartbeat pulse during active BLE broadcast |
+| `GPIO2` | On-Board Blue LED | Status Beacon | Heartbeat pulse, BLE blink patterns, and idle beacon |
 
 </div>
 
@@ -528,13 +531,13 @@ Real vitals require the **SSAI-SENSE-01** sensor node. Without it, the app opera
 
 | | Component | Specific Model | Primary Function | Interface |
 |:--:|:---|:---|:---|:---:|
-| 📡 | **Microcontroller** | ESP32-WROOM-32 (30-pin) | 250 Hz sampling, Pan-Tompkins DSP, BLE 4.2 | System Core |
+| 📡 | **Microcontroller** | ESP32-WROOM-32 (30-pin) | 250 Hz sampling, slope-sign R-peak + notch DSP (`dsp_pure.h`), BLE 4.2 | System Core |
 | 📈 | **ECG Front-End** | AD8232 Breakout | Single-lead Lead I bio-potential amplification | Analog ➔ `GPIO36` |
 | 🫀 | **Pulse Oximeter** | MAX30102 Optical | Photoplethysmography (Heart Rate + SpO₂) | I²C Bus 1 (`GPIO26/27`) |
 | 🌡️ | **Medical Thermometer**| MLX90614-DCI | Non-contact core body infrared temperature | I²C Bus 0 (`0x5A`) |
 | 🏃 | **IMU / Fall Sensor** | MPU6050 6-Axis (Schematic) | Designed on I²C Bus 0 (`0x68`) + `GPIO33`; fall detection currently active via smartphone accelerometer |
-| 🖥️ | **OLED Display** | SSD1306 0.96" | On-device vitals and connection feedback | I²C Bus 0 (`0x3C`) |
-| 👆 | **Touch Trigger** | TTP223 Capacitive | Active-LOW reading activation button | Digital `GPIO4` |
+| 🖥️ | **OLED Display** | SSD1306 0.96" | On-device vitals and connection feedback (`OLED_ROTATION 2`) | I²C Bus 0 (`0x3C`) |
+| 🎛️ | **Controls & Audio** | 3 Push Buttons + Piezo Buzzer | Active-LOW Start/Next/Back & piezo chimes | `GPIO12/13/14` & `GPIO25` |
 | 🔋 | **Power Management** | TP4056 + AMS1117-3.3 | Li-Po single-cell charging and 3.3V regulation | Power Rail |
 
 </div>
@@ -569,9 +572,9 @@ flutter --version
 flutter pub get
 ```
 
-### 4. Run Automated Test Suite (583 Tests Passing)
+### 4. Run Automated Test Suite (587 Tests Passing)
 ```powershell
-# Run the entire test suite (583 passing tests)
+# Run the entire test suite (587 passing tests)
 flutter test
 
 # Run the strict layout & font-scaling overflow verification (92 permutations at 2.0x)
@@ -609,12 +612,16 @@ You can monitor live ECG and PPG signals on any laptop or desktop with zero inst
 2. Navigate to `tools/ecg_dashboard.html` (or open the live deployment at [https://prismatic-sfogliatella-1e040e.netlify.app/](https://prismatic-sfogliatella-1e040e.netlify.app/)).
 3. Click **Connect** and pair with the **SSAI-SENSE** device over Web Bluetooth.
 
-### 7. Flash the ESP32 Firmware
-The modular firmware sketch is located at [`firmware/SSAI_SENSE_final/SSAI_SENSE_final.ino`](firmware/SSAI_SENSE_final/SSAI_SENSE_final.ino).
-1. Open **Arduino IDE** and verify **ESP32 by Espressif** (v3.x) is installed.
-2. Install libraries via Library Manager: `Adafruit SSD1306`, `Adafruit GFX`, and `SparkFun MAX3010x`.
-3. Connect the ESP32 via USB-C, select board **DOIT ESP32 DEVKIT V1**, and click **Upload**.
-4. Tap the capacitive touch sensor on the enclosure to start broadcasting 20-byte BLE telemetry frames.
+### 7. Flash the ESP32 Firmware & Run Native DSP Tests
+The modular firmware sketch and pure-C++ DSP header live at [`firmware/SSAI_SENSE_final/`](firmware/SSAI_SENSE_final/).
+1. **Option A — PlatformIO (recommended):**
+   ```powershell
+   cd firmware/SSAI_SENSE_final
+   pio test -e native   # Run all 12 hardware-free DSP unit tests on laptop
+   pio run -e esp32dev  # Build firmware binary
+   ```
+2. **Option B — Arduino IDE:** Install **ESP32 by Espressif** (v2.x/v3.x) plus libraries `Adafruit SSD1306`, `Adafruit GFX Library`, `SparkFun MAX3010x`, and `Adafruit MLX90614 Library`, select **DOIT ESP32 DEVKIT V1**, and click **Upload**.
+3. Use `BTN2` / `BTN3` (`GPIO13` / `GPIO14`) to browse OLED pages and `BTN1` (`GPIO12`) to start/stop tests, or preview the OLED UI & buzzer chimes in [`tools/oled_simulator.html`](tools/oled_simulator.html).
 
 ---
 
@@ -649,16 +656,16 @@ The modular firmware sketch is located at [`firmware/SSAI_SENSE_final/SSAI_SENSE
 
 Every modification to the codebase must strictly satisfy these quality invariants:
 
-- **583 Automated Tests:** 100% pass rate across unit tests, widget tests, protocol parsers, invariant tests, disaster triggers, clinical calculators, and smartwatch wearable services.
+- **587 Automated Tests:** 100% pass rate across unit tests, widget tests, protocol parsers, invariant tests, disaster triggers, clinical calculators, and smartwatch wearable services.
 - **Accessibility & Font Scaling Invariant:** Every screen is tested at **`textScaleFactor: 2.0`** with zero pixel clipping or overflow (`test/overflow_test.dart` — 128 layout combinations).
-- **Binary Frame Integrity:** Validates exact 20-byte BLE telemetry frames matching firmware `static_assert(sizeof(telemetry_frame_t) == 20)`.
+- **Binary Frame Integrity:** Validates exact 20-byte BLE telemetry frames (`test/ble_test.dart` + firmware byte-layout checks).
 - **Map Honesty:** When location consent is OFF, the map explicitly declares *"Location is OFF"* rather than rendering an empty misleading map.
 - **No Fabricated Gaps:** Missing or excluded metrics render strictly as `—` (em dash), never `0` or simulated approximations.
 - **Mandate 2.5 Invariant:** AI flags are advisory, never authoritative. Deterministic triage bands and scores are mathematically identical regardless of AI flag states (`test/risk_engine_invariant_test.dart`).
 - **Storage Stays English:** SQLite database keys, exported JSON/CSV, and rule engine tags remain 100% English regardless of UI language (Hindi, Bengali, English).
 
 ```powershell
-# Run full test suite (583 passing)
+# Run full test suite (587 passing)
 flutter test
 
 # Verify 2.0x font scaling layout compliance (92 permutations)
@@ -700,9 +707,9 @@ lib/
 ├── l10n/             🌐 ARB translations (English, Hindi, Bengali)
 firmware/             🔌 SSAI_SENSE_final — ESP32 firmware sketch (ECG, PPG, Temp, OLED, BLE)
 hardware/             🎨 3D enclosure renders, circuit schematic, HARDWARE.md manual
-tools/                💻 ecg_dashboard.html — Web-Bluetooth live diagnostic workstation
+tools/                💻 ecg_dashboard.html (Web-BLE workstation) & oled_simulator.html (128x64 OLED/buzzer simulator)
 website/              🌐 PWA web dashboard deployed at https://prismatic-sfogliatella-1e040e.netlify.app/
-test/                 🧪 583 unit, widget, overflow, protocol, and wearable companion tests
+test/                 🧪 587 unit, widget, overflow, protocol, and wearable companion tests
 ```
 
 ---

@@ -22,6 +22,23 @@ void main() {
     );
 
     test(
+      'lib/domain stays pure Dart with ZERO Flutter/UI imports (GEMINI.md §4)',
+      () {
+        final domainDir = Directory('lib/domain');
+        expect(domainDir.existsSync(), isTrue);
+        final violations = <String>[];
+        for (final entity in domainDir.listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final text = entity.readAsStringSync();
+          if (text.contains('package:flutter/') || text.contains('dart:ui')) {
+            violations.add(entity.path);
+          }
+        }
+        expect(violations, isEmpty);
+      },
+    );
+
+    test(
       'deterministic triage band and score are identical regardless of external AI flag states',
       () {
         final samples = [

@@ -95,5 +95,20 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'selecting Live ESP32 Stream without hardware shows honest waiting card instead of synthetic fallback',
+      (tester) async {
+        await tester.pumpWidget(createWidgetUnderTest());
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Live ESP32 Stream'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('No Active Hardware Stream'), findsOneWidget);
+        expect(find.text('No Live Samples Captured (—)'), findsOneWidget);
+        expect(find.text('Reconstruction MSE'), findsNothing);
+      },
+    );
   });
 }

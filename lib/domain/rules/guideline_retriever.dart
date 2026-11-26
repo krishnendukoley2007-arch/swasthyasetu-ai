@@ -18,11 +18,8 @@ library;
 
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
-
 /// One retrievable guideline passage, decoupled from the drift row so the
 /// scoring is testable without a database.
-@immutable
 class GuidelineChunk {
   final String id;
   final String source;
@@ -50,7 +47,6 @@ class GuidelineChunk {
 }
 
 /// A chunk plus why it was returned.
-@immutable
 class RetrievedChunk {
   final GuidelineChunk chunk;
   final double score;

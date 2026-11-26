@@ -1,30 +1,42 @@
 /**
- * SwasthyaSetu AI - ESP32 Firmware (v3.0.0)
+ * gemini SwasthyaSetu AI - ESP32 Firmware (v3.0.0, hardware rev-B)
  *
- * Features:
- * - Strictly Mutually Exclusive Sensor Isolation
- * - 5-Page Animated UI (Home, SpO2, ECG, Temp, Sys)
- * - Dynamic Live MAX30102 Processing on Core 0
- * - Real-time Telemetry payload management
+ * Rev-B hardware: NO touch pads. 3 push buttons + 1 buzzer, OLED mounted
+ * upside-down (rotated 180 deg in software).
  *
- * UI/animation changelog (see "SHARED PER-PAGE ANIMATION STATE" below):
- * - Home page: outer radar ring now breathes continuously (sin-based),
- *   not just a two-frame toggle.
- * - Per-measurement "start" sting (~400ms expanding ring + label) on
- *   SpO2/ECG/Temp when a hold-to-start or BLE command begins a reading.
- * - "Reading saved" checkmark celebration (~600ms) when a measurement
- *   finalizes, before the page falls back to its idle summary view.
- * - Low-battery pulsing badge overlay (<15%), drawn on whichever page
- *   is active; purely visual, never touches sysState/powerSensors().
- * - BLE connect/disconnect flash ("BLE LINKED"/"BLE LOST"), shown on
- *   whichever page is active, not just Home.
- * - ECG lead-off view is now an animated "REATTACH ELECTRODE" prompt
- *   instead of static text.
- * - Optional: holding either touch pad during boot skips the intro
- *   (BOOT_SKIP_CHECK()) straight to the home screen.
- * No changes to DSP (dsp_pure.h/spo2_algorithm.h), BLE telemetry/
- * waveform byte layout, PROTOCOL_VERSION, battery voltage calibration,
- * BLE MTU/PHY, or OTA code — all untouched per spec.
+ *   GPIO12  Button 1  START / STOP   (wire button between GPIO12 and GND ONLY.
+ *                                     GPIO12 is a boot-strapping pin: NEVER add
+ *                                     an external pull-up on it)
+ *   GPIO13  Button 2  NEXT page / HOME (physical right button)
+ *   GPIO14  Button 3  BACK page / MUTE (physical left button)
+ *   GPIO25  Buzzer    (passive buzzer; set BUZZER_ACTIVE 1 for an active one)
+ *
+ * BUTTON CONTROLS (buttons are active-LOW, internal pull-ups, 25 ms debounce):
+ *   BTN1 short : start the test shown on the current page
+ *                (SpO2 30 s | ECG 30 s | Temp 5 s)
+ *   BTN1 hold  : idle on SpO2 page -> CONTINUOUS SpO2
+ *                idle on ECG page  -> DUAL mode (ECG + SpO2 guardian)
+ *                while measuring   -> STOP and save the reading
+ *   BTN2 short : next page          BTN2 hold : jump to HOME
+ *   BTN3 short : previous page      BTN3 hold : sound ON / OFF (remembered)
+ *   Hold any button during power-up to skip the boot intro.
+ *
+ * SOUND (all non-blocking, own task, never touches DSP/BLE timing):
+ *   power-on beeps, boot-intro cues, page click/back/home, start / stop /
+ *   "reading saved" jingles, finger on/off, SpO2 LOCKED ding, lead-off warning,
+ *   BLE linked/lost, low-battery warning, and a pulse-oximeter style beep on
+ *   every detected heartbeat during SpO2 (pitch follows SpO2, like a real
+ *   hospital oximeter). Beat beeps are OFF during ECG on purpose: buzzer
+ *   current spikes on the shared 3.3 V rail would add noise to the AD8232.
+ *
+ * UI/animation (unchanged from v3.0.0 unless noted):
+ * - Home radar ring breathes; start sting; "reading saved" celebration;
+ *   low-battery badge; BLE linked/lost flash; animated lead-off prompt.
+ * - Instant page switching (no slide wipe), page-position dots in a reserved
+ *   footer strip, toast messages, and auto-scaled bounded OLED ECG plot.
+ * No changes to DSP (dsp_pure.h/spo2_algorithm.h), BLE telemetry/waveform
+ * byte layout, PROTOCOL_VERSION, battery voltage calibration, BLE MTU/PHY,
+ * or OTA code.
  */
 #include "dsp_pure.h" // hardware-free DSP (ECG, PPG SpO2/HR, MLX90614, battery curve)
 #include <Adafruit_GFX.h>
@@ -37,6 +49,7 @@
 #include <BLEServer.h>
 #include <BLEUtils.h>
 #include <MAX30105.h>
+#include <Preferences.h> // remembers the sound ON/OFF setting (built into the ESP32 core)
 #include <Wire.h>
 #include <esp_adc_cal.h>
 #include <esp_gap_ble_api.h>
@@ -58,10 +71,10 @@
 // BLE telemetry protocol version the Flutter app parses at byte 1.
 #define PROTOCOL_VERSION 1
 
-// Boot animation is ON by default now — a ~2.5 s branded intro on every
-// power-up (mascot blink + Band-Aid cross reveal + hardware self-test).
-// Comment this out only if you need the absolute fastest boot-to-ready
-// time in the field and are fine skipping the intro.
+// Boot animation is ON by default — a ~3.6 s branded intro on every
+// power-up (title reveal + heart blips + Band-Aid cross + hardware self-test),
+// now with matching sound cues. Comment this out only if you need the
+// absolute fastest boot-to-ready time.
 #define DEMO_BOOT
 
 // ---------------------------------------------------------
@@ -72,21 +85,24 @@
 // (UI / BLE telemetry) with no lock. This is SAFE on ESP32 only because:
 //   * every shared scalar is a naturally-aligned word-sized (<=32-bit)
 //     type, so loads/stores are single-instruction and atomic;
-//   * ecgHistory is a byte array written by one producer (Core 0) and
-//     read by one consumer (Core 1) with a monotonic head index — the
-//     worst case is one torn-vs-stale pixel column, never corruption.
+//   * ecgHistory is a naturally-aligned 16-bit array written by one
+//     producer (Core 0) and read by one consumer (Core 1) with a monotonic
+//     head index — the worst case is one torn-vs-stale pixel column, never
+//     corruption.
 // DO NOT widen any of these to 64-bit / multi-word structs or add a
 // second writer without either protecting with timerMux or switching to
 // a queue/critical section — the invariant above is load-bearing.
 //
 // IMPORTANT: the atomicity argument above only holds if the compiler is
-// actually forced to re-read/re-write these on every access instead of
-// caching a stale value in a register across loop iterations or inlined
-// calls. That requires `volatile` on every variable in this set, on
-// `deviceConnected` (written from the BLE stack's own task context —
-// a THIRD execution context beyond Core 0 / Core 1), and on
-// `showHeartIcon` / `bleFrames` (Core-0-written, Core-1-read). All are
-// declared volatile below; do not remove volatile from any of them.
+// actually forced to re-read/re-write these on every access. That
+// requires `volatile` on every variable in this set, on `deviceConnected`
+// (written from the BLE stack's own task context) and on `showHeartIcon`
+// / `bleFrames`. All are declared volatile below; do not remove volatile.
+//
+// Rev-B additions follow the same rule: `soundMuted` is a single volatile
+// bool (written on Core 1, read by the audio task). Everything else the
+// audio/button task owns is touched ONLY by that task; other tasks talk
+// to it through FreeRTOS queues (sndQueue, btnEventQueue).
 // ---------------------------------------------------------
 
 // ---------------------------------------------------------
@@ -100,14 +116,25 @@
 #define ECG_LO_PLUS_PIN 39
 #define ECG_LO_MINUS_PIN 34
 #define ECG_SDN_PIN 18
-#define TOUCH_PIN_1 4  // HOLD = Start Measure
-#define TOUCH_PIN_2 14 // TAP = Next Page
+#define BTN_START_PIN 12 // Button 1: START / STOP (to GND only, no ext. pull-up!)
+#define BTN_NEXT_PIN 13  // Button 2: NEXT page / HOME (physical right button)
+#define BTN_BACK_PIN 14  // Button 3: BACK page / MUTE (physical left button)
+#define BUZZER_PIN 25    // Buzzer signal
 #define LED_PIN 2
 #define BATTERY_PIN 35
 #define SCREEN_WIDTH 128
 #define SCREEN_HEIGHT 64
 #define OLED_RESET -1
 #define OLED_ADDR 0x3C
+
+// Rev-B settings
+#define OLED_ROTATION 2 // 0 = normal, 2 = rotated 180 deg (OLED mounted upside-down)
+#define BUZZER_ACTIVE 0 // 0 = passive buzzer (needs a tone), 1 = active buzzer (on/off)
+#define BUZZER_LEDC_CH 0       // LEDC channel (Arduino core 2.x only)
+#define BUZZER_PWM_BITS 10
+#define BEEP_ON_BEAT_SPO2 1 // oximeter-style beep per heartbeat during SpO2
+#define BEEP_ON_BEAT_ECG 0  // keep 0: buzzer current adds noise to the ECG rail
+#define LOW_BATT_BEEP 1     // repeat a warning every 60 s while battery < LOW_BATTERY_PCT (idle only)
 
 // BLE UUIDs
 #define SERVICE_UUID "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
@@ -137,6 +164,7 @@ const unsigned char bmp_mascot_blink[] PROGMEM = {
 // ARCHITECTURE ENUMS & STATE
 // ---------------------------------------------------------
 enum PageState { PAGE_HOME = 0, PAGE_SPO2, PAGE_ECG, PAGE_TEMP, PAGE_SYS };
+#define PAGE_COUNT 5
 volatile PageState currentPage = PAGE_HOME;
 
 enum SystemState {
@@ -166,6 +194,7 @@ portMUX_TYPE timerMux = portMUX_INITIALIZER_UNLOCKED;
 
 TaskHandle_t Core0Task;
 TaskHandle_t Core1Task;
+TaskHandle_t AudioTask;
 
 bool mlxFound = false;
 bool maxFound = false;
@@ -200,11 +229,8 @@ volatile bool showHeartIcon = false;
 volatile unsigned int bleFrames = 0;
 
 // Diagnostics: incremented from the ISR whenever the ECG sample queue is
-// full and a sample has to be dropped. Declared up here (rather than down
-// by the PPG buffers) so it's visible to onEcgTimer() below without a
-// forward declaration. Surfaced on the SYS page so a stalled Core 0
-// consumer or an oversubscribed link is visible instead of silently
-// degrading the waveform with no cause shown anywhere.
+// full and a sample has to be dropped. Declared up here so it's visible to
+// onEcgTimer() below without a forward declaration.
 volatile unsigned long ecgQueueDropCount = 0;
 
 // ADC calibration: the bare (3.3/4095)*2 formula reads ~0.2 V low on typical
@@ -214,6 +240,227 @@ volatile unsigned long ecgQueueDropCount = 0;
 esp_adc_cal_characteristics_t adcChars;
 #define BATTERY_CORRECTION_V 0.20f // adjust after first multimeter check
 #define BATTERY_DIVIDER 2.0f       // R_top == R_bottom divider
+
+// ECG DSP state moved to dsp_pure.h (shared with unit tests).
+// OLED waveform ring buffer holds raw filtered counts (peak-preserving 4:1
+// decimation @ 62.5 Hz -> ~2.05 s window) so drawPageECG() can auto-scale
+// cleanly without clipping peaks.
+volatile int16_t ecgHistory[128] = {0};
+volatile uint8_t ecgHead = 0;
+uint8_t ecgDecimator = 0;
+int16_t ecgPeakAccum = 0;
+
+// SpO2 DSP
+long ir_avg = 0;
+unsigned long last_spo2_beat = 0;
+
+// UI State
+unsigned long bootTime = 0;
+
+// Non-blocking median-of-5 temperature sampling state (Core 1 only —
+// see the note in core1TaskFunction()'s measurement-timer block for why
+// this deliberately isn't moved to Core 0).
+float tempSamples[5];
+uint8_t tempSampleCount = 0;
+unsigned long tempLastSampleTime = 0;
+
+// ---------------------------------------------------------
+// SHARED PER-PAGE ANIMATION STATE
+// ---------------------------------------------------------
+// UI-only timestamps/flags read and written exclusively on Core 1
+// (the display/telemetry task), except where noted.
+#define ANIM_STING_MS 400    // "measurement started" sting duration
+#define ANIM_COMPLETE_MS 600 // "reading finalized" celebration duration
+#define ANIM_BLE_MS 500      // BLE connect/disconnect flash duration
+#define LOW_BATTERY_PCT 15   // battery_percent threshold for the warning overlay
+
+// While a "burst" is active, core1TaskFunction() redraws at ~20 Hz instead
+// of the normal 4 Hz so short animations (the sting, the completion pop,
+// button feedback) get enough frames to read as motion.
+// Outside a burst window the display stays at 4 Hz so BLE telemetry is
+// never starved.
+#define ANIM_BURST_FPS_MS 50
+unsigned long animBurstUntil =
+    0; // millis() timestamp; redraw fast until this time
+
+unsigned long measurementStartAnimTime =
+    0; // set by powerSensors() when a measurement begins
+unsigned long measurementCompleteAnimTime =
+    0; // set when a measurement finalizes
+PageState measurementCompletePage =
+    PAGE_HOME; // which page's reading just finalized (PAGE_HOME = none yet)
+
+bool lastDeviceConnectedSeen =
+    false; // Core-1-local copy, used only to detect edges
+bool bleStateChangeValid = false; // prevents false "BLE LOST" banner on early boot skip
+unsigned long bleStateChangeAnimTime = 0;
+bool bleStateChangeWasConnect = false;
+
+// Rev-B UI state (Core 1 only)
+bool forceDisplayRedraw = false; // immediate redraw on page switch (no wipe lag)
+char toastText[24] = {0};        // short on-screen message ("HOLD BTN1 TO STOP")
+unsigned long toastUntil = 0;
+bool sndSkipStopCue = false; // set when a finish/stop already played its own sound
+bool muteDirty = false;      // sound setting changed, waiting to be saved to flash
+unsigned long muteChangedAt = 0;
+
+// ---------------------------------------------------------
+// BUTTON + SOUND TYPES / DATA  (defined before any function on purpose:
+// the Arduino IDE auto-generates prototypes and needs the types first)
+// ---------------------------------------------------------
+#define BTN_COUNT 3
+#define BTN_DEBOUNCE_MS 25 // contact must be stable this long
+#define BTN_LONG_MS 800    // hold time that counts as a long press
+enum BtnId : uint8_t { BTNID_START = 0, BTNID_NEXT = 1, BTNID_BACK = 2 };
+enum BtnEvent : uint8_t { BTNEV_NONE = 0, BTNEV_SHORT = 1, BTNEV_LONG = 2 };
+
+struct BtnState {
+  bool raw;                // last raw reading (true = pressed)
+  bool stable;             // debounced state
+  unsigned long rawChangedAt;
+  unsigned long downAt;
+  bool longFired;
+  bool ignoreUntilRelease; // button was already held at power-up
+};
+const uint8_t btnPins[BTN_COUNT] = {BTN_START_PIN, BTN_NEXT_PIN, BTN_BACK_PIN};
+BtnState btnState[BTN_COUNT];
+QueueHandle_t btnEventQueue = NULL; // audio/input task -> Core 1 (1 byte: id<<4 | event)
+
+struct ToneNote {
+  uint16_t freq; // Hz, 0 = rest
+  uint16_t ms;
+};
+struct ToneMelody {
+  const ToneNote *notes;
+  uint8_t len;
+  uint8_t prio; // higher priority interrupts lower; lower is dropped while busy
+};
+struct SndReq {
+  uint8_t id;
+  uint16_t arg; // SND_BEAT: pitch in Hz
+};
+
+enum SoundId : uint8_t {
+  SND_POWER_ON = 0,
+  SND_READY,
+  SND_TICK,
+  SND_LOGO,
+  SND_CLICK,
+  SND_BACK,
+  SND_HOME,
+  SND_START,
+  SND_STOP,
+  SND_COMPLETE,
+  SND_FINGER_ON,
+  SND_FINGER_OFF,
+  SND_LOCKED,
+  SND_LEAD_OFF,
+  SND_LEAD_OK,
+  SND_BLE_ON,
+  SND_BLE_OFF,
+  SND_LOW_BATT,
+  SND_DENIED,
+  SND_MUTE,
+  SND_UNMUTE,
+  SND_BEAT,
+  SND_STARTUP_SONG,
+  SND_COUNT,
+  SND_CMD_STOP = 250 // not a sound: silence the buzzer and flush the queue
+};
+
+// Passive buzzers are loudest around 2-4 kHz, so every melody lives in the
+// C6..G7 range (1 kHz - 3.1 kHz). Gaps are {0, ms} rests.
+const ToneNote M_POWER_ON[] = {{1319, 70}, {0, 90}, {1568, 70}, {0, 90}, {2093, 90}};
+// Calm, lyrical C-major startup melody (~4.0 s total) paced to accompany
+// the boot visuals continuously from the first title reveal through
+// diagnostics without rushed rapid-fire chirps.
+const ToneNote M_STARTUP_SONG[] = {
+    {1047, 190}, {0, 40},   // C6 — warm open
+    {1319, 190}, {0, 40},   // E6
+    {1568, 220}, {0, 45},   // G6
+    {2093, 380}, {0, 140},  // C7 — phrase 1 hold
+    {1760, 190}, {0, 40},   // A6 — gentle step
+    {1568, 190}, {0, 40},   // G6
+    {1319, 210}, {0, 45},   // E6
+    {1568, 380}, {0, 160},  // G6 — phrase 2 settle
+    {1397, 180}, {0, 35},   // F6 — reassuring resolve
+    {1319, 180}, {0, 35},   // E6
+    {1175, 200}, {0, 40},   // D6
+    {1568, 220}, {0, 45},   // G6
+    {2093, 560}             // C7 — sustained resolve
+};
+const ToneNote M_READY[] = {{1568, 70}, {0, 15}, {2093, 70}, {0, 15},
+                            {2637, 70}, {0, 15}, {3136, 220}};
+const ToneNote M_TICK[] = {{2093, 22}};
+const ToneNote M_LOGO[] = {{2093, 40}, {0, 10}, {2637, 90}};
+const ToneNote M_CLICK[] = {{2400, 18}};
+const ToneNote M_BACK[] = {{1800, 18}};
+const ToneNote M_HOME[] = {{2093, 28}, {0, 12}, {1568, 45}};
+const ToneNote M_START[] = {{1568, 55}, {0, 10}, {2093, 55}, {0, 10}, {2637, 110}};
+const ToneNote M_STOP[] = {{2093, 65}, {0, 10}, {1568, 65}, {0, 10}, {1175, 140}};
+const ToneNote M_COMPLETE[] = {{1568, 80}, {0, 15}, {2093, 80}, {0, 15},
+                               {2637, 80}, {0, 15}, {3136, 280}};
+const ToneNote M_FINGER_ON[] = {{2093, 35}, {0, 20}, {2637, 45}};
+const ToneNote M_FINGER_OFF[] = {{2637, 35}, {0, 20}, {1760, 60}};
+const ToneNote M_LOCKED[] = {{2349, 50}, {0, 15}, {3136, 150}};
+const ToneNote M_LEAD_OFF[] = {{1760, 90}, {0, 70}, {1760, 90}, {0, 70}, {1760, 90}};
+const ToneNote M_LEAD_OK[] = {{2349, 40}};
+const ToneNote M_BLE_ON[] = {{1760, 40}, {0, 25}, {2349, 70}};
+const ToneNote M_BLE_OFF[] = {{2349, 40}, {0, 25}, {1319, 90}};
+const ToneNote M_LOW_BATT[] = {{1760, 100}, {0, 60}, {1319, 100}, {0, 60}, {988, 220}};
+const ToneNote M_DENIED[] = {{1100, 60}, {0, 35}, {1100, 60}};
+const ToneNote M_MUTE[] = {{2093, 40}, {0, 10}, {1319, 90}};
+const ToneNote M_UNMUTE[] = {{1319, 40}, {0, 10}, {2093, 90}};
+
+#define MEL(a, p) {a, (uint8_t)(sizeof(a) / sizeof(a[0])), p}
+// ORDER MUST MATCH enum SoundId.
+const ToneMelody MELODIES[SND_COUNT] = {
+    MEL(M_POWER_ON, 5),   // SND_POWER_ON
+    MEL(M_READY, 5),      // SND_READY
+    MEL(M_TICK, 3),       // SND_TICK
+    MEL(M_LOGO, 3),       // SND_LOGO
+    MEL(M_CLICK, 2),      // SND_CLICK
+    MEL(M_BACK, 2),       // SND_BACK
+    MEL(M_HOME, 2),       // SND_HOME
+    MEL(M_START, 4),      // SND_START
+    MEL(M_STOP, 4),       // SND_STOP
+    MEL(M_COMPLETE, 4),   // SND_COMPLETE
+    MEL(M_FINGER_ON, 3),  // SND_FINGER_ON
+    MEL(M_FINGER_OFF, 3), // SND_FINGER_OFF
+    MEL(M_LOCKED, 3),     // SND_LOCKED
+    MEL(M_LEAD_OFF, 3),   // SND_LEAD_OFF
+    MEL(M_LEAD_OK, 3),    // SND_LEAD_OK
+    MEL(M_BLE_ON, 3),     // SND_BLE_ON
+    MEL(M_BLE_OFF, 3),    // SND_BLE_OFF
+    MEL(M_LOW_BATT, 3),   // SND_LOW_BATT
+    MEL(M_DENIED, 3),     // SND_DENIED
+    MEL(M_MUTE, 4),       // SND_MUTE
+    MEL(M_UNMUTE, 4),     // SND_UNMUTE
+    {nullptr, 0, 1},      // SND_BEAT (built on the fly, pitch comes from the request)
+    MEL(M_STARTUP_SONG, 5)// SND_STARTUP_SONG (startup song)
+};
+
+QueueHandle_t sndQueue = NULL; // anyone -> audio task
+volatile bool soundMuted = false;
+Preferences prefs;
+
+// Audio-task-private playback state (never touched from another task)
+ToneNote beatNote = {2200, 18};
+const ToneNote *pNotes = nullptr;
+uint8_t pLen = 0, pIdx = 0, pPrio = 0;
+bool pActive = false;
+unsigned long pNoteEnd = 0;
+
+// Forward decls (explicit, so the sketch also builds outside the Arduino IDE)
+float easeOutCubic(float t);
+void drawBootCheck(int x, int y);
+void powerSensors(SystemState targetMode);
+void resetPpgDsp();
+void resetEcgHistory();
+void resetEcgWaveformPacker(); // defined near core0TaskFunction, used by powerSensors()
+void sndPlay(uint8_t id);
+void sndPlayArg(uint8_t id, uint16_t arg);
+void sndStop();
 
 /// eFuse-calibrated battery read: 8-sample average against the calibrated
 /// ADC, divider reversed, then the board correction applied. Returns volts.
@@ -231,75 +478,13 @@ float readBatteryVoltage() {
   return v * BATTERY_DIVIDER + BATTERY_CORRECTION_V;
 }
 
-// ECG DSP state moved to dsp_pure.h (shared with unit tests).
-int8_t ecgHistory[128] = {0};
-volatile uint8_t ecgHead = 0;
-
-// SpO2 DSP
-long ir_avg = 0;
-unsigned long last_spo2_beat = 0;
-
-// UI State
-unsigned long bootTime = 0;
-unsigned long lastTouchTime2 = 0;
-unsigned long touch1PressStart = 0;
-
-// Non-blocking median-of-5 temperature sampling state (Core 1 only —
-// see the note in core1TaskFunction()'s measurement-timer block for why
-// this deliberately isn't moved to Core 0).
-float tempSamples[5];
-uint8_t tempSampleCount = 0;
-unsigned long tempLastSampleTime = 0;
-
-// Forward decls: both are defined near playBootAnimation() further down,
-// but the shared per-page animation helpers below reuse them rather than
-// duplicating an easing curve / tick glyph.
-float easeOutCubic(float t);
-void drawBootCheck(int x, int y);
-
-// ---------------------------------------------------------
-// SHARED PER-PAGE ANIMATION STATE
-// ---------------------------------------------------------
-// These are UI-only timestamps/flags read and written exclusively on
-// Core 1 (the display/telemetry task), except where noted. They follow
-// the same "single word, single effective writer" rule as the sensor
-// state above, so no locking is needed. Kept here as plain globals —
-// intentionally NOT split into a State.h, per the single-.ino decision.
-#define ANIM_STING_MS 400    // "measurement started" sting duration
-#define ANIM_COMPLETE_MS 600 // "reading finalized" celebration duration
-#define ANIM_BLE_MS 500      // BLE connect/disconnect flash duration
-#define LOW_BATTERY_PCT 15 // battery_percent threshold for the warning overlay
-
-// While a "burst" is active, core1TaskFunction() redraws at ~20 Hz instead
-// of the normal 4 Hz so short animations (the sting, the completion pop)
-// actually get enough frames to read as motion instead of a single jump
-// cut. Outside a burst window the display stays at the original 4 Hz
-// budget so BLE telemetry is never starved.
-#define ANIM_BURST_FPS_MS 50
-unsigned long animBurstUntil =
-    0; // millis() timestamp; redraw fast until this time
-
-unsigned long measurementStartAnimTime =
-    0; // set by powerSensors() when a measurement begins
-unsigned long measurementCompleteAnimTime =
-    0; // set when a measurement finalizes
-PageState measurementCompletePage =
-    PAGE_HOME; // which page's reading just finalized (PAGE_HOME = none yet)
-
-bool lastDeviceConnectedSeen =
-    false; // Core-1-local copy, used only to detect edges
-unsigned long bleStateChangeAnimTime = 0;
-bool bleStateChangeWasConnect = false;
-
 // ---------------------------------------------------------
 // STATUS LED (single on-board LED, LED_PIN) — priority order:
 //   1) During an active measurement (SpO2/ECG), the LED pulses in sync
-//      with each detected heartbeat (mirrors showHeartIcon exactly) —
-//      a literal, glanceable heartbeat indicator with no need to look
-//      at the screen.
+//      with each detected heartbeat (mirrors showHeartIcon exactly).
 //   2) Otherwise, a short blink pattern plays once right after a BLE
 //      connect/disconnect edge — 2 quick blinks for "connected", 4 for
-//      "disconnected", so the two are distinguishable without the OLED.
+//      "disconnected".
 //   3) Otherwise the LED stays off (idle -> saves power on a wearable).
 // Driven from timestamps checked every core1TaskFunction() loop pass —
 // no delay()s here, so it can never stall the display or BLE telemetry.
@@ -309,14 +494,22 @@ bool bleStateChangeWasConnect = false;
 unsigned long ledBleBlinkStartTime = 0;
 int ledBleBlinkPulsesLeft =
     0; // 0 = no pattern playing; set to 2 (connect) or 4 (disconnect)
+unsigned long ledButtonFlashUntil = 0; // tactile optical feedback on button click
 
 // Called once per core1TaskFunction() loop iteration.
 void updateStatusLed(unsigned long ms) {
+  // 1) Active measurement: heartbeat pulse
   if (sysState == MEASURE_SPO2 || sysState == MEASURE_ECG ||
       sysState == MEASURE_DUAL) {
     digitalWrite(LED_PIN, showHeartIcon ? HIGH : LOW);
     return;
   }
+  // 2) Button press flash (35 ms tactile optical confirmation)
+  if (ms < ledButtonFlashUntil) {
+    digitalWrite(LED_PIN, HIGH);
+    return;
+  }
+  // 3) BLE connect/disconnect pulse pattern
   if (ledBleBlinkPulsesLeft > 0) {
     unsigned long elapsed = ms - ledBleBlinkStartTime;
     const unsigned long cycleMs = LED_BLE_BLINK_ON_MS + LED_BLE_BLINK_OFF_MS;
@@ -330,6 +523,13 @@ void updateStatusLed(unsigned long ms) {
                  (elapsed % cycleMs) < LED_BLE_BLINK_ON_MS ? HIGH : LOW);
     return;
   }
+  // 4) Idle heartbeat beacon: soft 25 ms flash every 2.5 seconds
+  // so the user easily sees the wearable is powered and active in the dark
+  unsigned long idlePhase = ms % 2500;
+  if (idlePhase < 25) {
+    digitalWrite(LED_PIN, HIGH);
+    return;
+  }
   digitalWrite(LED_PIN, LOW);
 }
 
@@ -341,29 +541,254 @@ float breathe01(unsigned long ms, unsigned long periodMs) {
          0.5f;
 }
 
-// True while a touch pad is held — used only to let the boot animation
-// be skipped early; the debounced press-and-hold logic for normal
-// operation still lives in core1TaskFunction() and is untouched.
+// True while ANY of the three buttons is held (active-LOW) — used only to
+// let the boot animation be skipped early; normal operation goes through the
+// debounced button task further down.
 inline bool bootSkipRequested() {
-  return digitalRead(TOUCH_PIN_1) == HIGH || digitalRead(TOUCH_PIN_2) == HIGH;
+  return digitalRead(BTN_START_PIN) == LOW || digitalRead(BTN_NEXT_PIN) == LOW ||
+         digitalRead(BTN_BACK_PIN) == LOW;
+}
+
+// ---------------------------------------------------------
+// BUZZER DRIVER + SOUND ENGINE + BUTTON POLLING (one small task)
+// ---------------------------------------------------------
+// WHY A SEPARATE TASK: display.display() blocks Core 1 for ~25 ms per frame.
+// Polling buttons / ending beeps from that loop would stretch every note
+// and could miss quick taps. This task wakes every 5 ms, so notes are
+// timed accurately and a tap of ~40 ms is never missed — and it works
+// during the (delay()-based) boot animation too.
+// Priority 2 on Core 1, ~3 digitalReads per wake-up: negligible CPU.
+
+void buzzerBegin() {
+#if BUZZER_ACTIVE
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, LOW);
+#elif ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcAttach(BUZZER_PIN, 2000, BUZZER_PWM_BITS);
+  ledcWriteTone(BUZZER_PIN, 0);
+#else
+  ledcSetup(BUZZER_LEDC_CH, 2000, BUZZER_PWM_BITS);
+  ledcAttachPin(BUZZER_PIN, BUZZER_LEDC_CH);
+  ledcWriteTone(BUZZER_LEDC_CH, 0);
+#endif
+}
+
+// freq > 0: sound that pitch (50% duty = loudest); 0: silence (pin idles LOW).
+void buzzerHw(uint16_t freq) {
+#if BUZZER_ACTIVE
+  digitalWrite(BUZZER_PIN, freq ? HIGH : LOW);
+#elif ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWriteTone(BUZZER_PIN, freq);
+#else
+  ledcWriteTone(BUZZER_LEDC_CH, freq);
+#endif
+}
+
+// ---- public sound API: safe from any task (non-blocking, drops if queue full)
+void sndPlayArg(uint8_t id, uint16_t arg) {
+  if (sndQueue == NULL)
+    return;
+  SndReq r;
+  r.id = id;
+  r.arg = arg;
+  xQueueSend(sndQueue, &r, 0);
+}
+void sndPlay(uint8_t id) { sndPlayArg(id, 0); }
+void sndStop() { sndPlayArg(SND_CMD_STOP, 0); }
+
+// ---- everything below runs ONLY inside the audio/input task
+void audioApplyNote() {
+  buzzerHw(pNotes[pIdx].freq);
+}
+
+void audioSilence() {
+  buzzerHw(0);
+  pActive = false;
+}
+
+void audioHandleRequest(const SndReq &r, unsigned long now) {
+  if (r.id == SND_CMD_STOP) {
+    audioSilence();
+    if (sndQueue)
+      xQueueReset(sndQueue);
+    return;
+  }
+  if (r.id >= SND_COUNT)
+    return;
+  if (soundMuted && r.id != SND_MUTE)
+    return; // muted: only the "muted" confirmation cue is allowed
+  const ToneNote *notes;
+  uint8_t len, prio;
+  if (r.id == SND_BEAT) {
+    beatNote.freq = r.arg ? r.arg : 2200;
+    beatNote.ms = 18;
+    notes = &beatNote;
+    len = 1;
+    prio = MELODIES[SND_BEAT].prio;
+  } else {
+    notes = MELODIES[r.id].notes;
+    len = MELODIES[r.id].len;
+    prio = MELODIES[r.id].prio;
+  }
+  if (pActive && prio < pPrio)
+    return; // something more important is playing — drop this one
+  pNotes = notes;
+  pLen = len;
+  pIdx = 0;
+  pPrio = prio;
+  pActive = true;
+  pNoteEnd = now + notes[0].ms;
+  audioApplyNote();
+}
+
+void audioService(unsigned long now) {
+  if (!pActive)
+    return;
+  if ((int32_t)(now - pNoteEnd) < 0)
+    return;
+  pIdx++;
+  if (pIdx >= pLen) {
+    audioSilence();
+    return;
+  }
+  pNoteEnd += pNotes[pIdx].ms; // accumulate from the planned end: no drift
+  audioApplyNote();
+}
+
+void pushBtnEvent(uint8_t id, uint8_t ev) {
+  if (btnEventQueue == NULL)
+    return;
+  uint8_t code = (uint8_t)((id << 4) | (ev & 0x0F));
+  xQueueSend(btnEventQueue, &code, 0);
+}
+
+void btnInit() {
+  for (uint8_t i = 0; i < BTN_COUNT; i++) {
+    bool pressed = (digitalRead(btnPins[i]) == LOW);
+    btnState[i].raw = pressed;
+    btnState[i].stable = pressed;
+    btnState[i].rawChangedAt = millis();
+    btnState[i].downAt = millis();
+    btnState[i].longFired = false;
+    // A button that is already held when the task starts (e.g. the user is
+    // holding it to skip the boot intro) must not turn into an action.
+    btnState[i].ignoreUntilRelease = pressed;
+  }
+}
+
+// Level-based debounce: a change must stay put for BTN_DEBOUNCE_MS.
+// Short press fires on RELEASE (so a long press never also fires a short
+// one); long press fires the moment BTN_LONG_MS is reached while held.
+void btnPoll(unsigned long now) {
+  for (uint8_t i = 0; i < BTN_COUNT; i++) {
+    BtnState &b = btnState[i];
+    bool raw = (digitalRead(btnPins[i]) == LOW);
+    if (raw != b.raw) {
+      b.raw = raw;
+      b.rawChangedAt = now;
+    }
+    if (raw != b.stable && (now - b.rawChangedAt) >= BTN_DEBOUNCE_MS) {
+      b.stable = raw;
+      if (raw) {
+        b.downAt = now;
+        b.longFired = false;
+      } else {
+        if (b.ignoreUntilRelease)
+          b.ignoreUntilRelease = false;
+        else if (!b.longFired)
+          pushBtnEvent(i, BTNEV_SHORT);
+      }
+    }
+    if (b.stable && !b.longFired && !b.ignoreUntilRelease &&
+        (now - b.downAt) >= BTN_LONG_MS) {
+      b.longFired = true;
+      pushBtnEvent(i, BTNEV_LONG);
+    }
+  }
+}
+
+void audioInputTaskFunction(void *pvParameters) {
+  btnInit();
+  TickType_t period = pdMS_TO_TICKS(5);
+  if (period < 1)
+    period = 1;
+  TickType_t lastWake = xTaskGetTickCount();
+  for (;;) {
+    unsigned long now = millis();
+    SndReq r;
+    while (sndQueue != NULL && xQueueReceive(sndQueue, &r, 0) == pdTRUE)
+      audioHandleRequest(r, now);
+    audioService(now);
+    btnPoll(now);
+    vTaskDelayUntil(&lastWake, period);
+  }
+}
+
+// ---------------------------------------------------------
+// ANIMATION / UI HELPERS (Core 1)
+// ---------------------------------------------------------
+
+// Ask the display loop for a quick redraw burst so a button press feels
+// instant instead of waiting for the next 4 Hz refresh.
+void uiKick(unsigned long now) {
+  unsigned long until = now + 150;
+  if (until > animBurstUntil)
+    animBurstUntil = until;
+}
+
+void showToast(const char *msg, unsigned long durMs, unsigned long now) {
+  strncpy(toastText, msg, sizeof(toastText) - 1);
+  toastText[sizeof(toastText) - 1] = 0;
+  toastUntil = now + durMs;
+  uiKick(now);
+}
+
+void changePage(int dir, unsigned long now) {
+  int p = ((int)currentPage + dir + PAGE_COUNT) % PAGE_COUNT;
+  currentPage = (PageState)p;
+  toastUntil = 0; // clear any old toast so page dots show cleanly on new page
+  toastText[0] = 0;
+  forceDisplayRedraw = true;
+  uiKick(now);
+}
+
+void goHome(unsigned long now) {
+  currentPage = PAGE_HOME;
+  toastUntil = 0;
+  toastText[0] = 0;
+  forceDisplayRedraw = true;
+  uiKick(now);
 }
 
 // Small radial "powering on" sting shown for ANIM_STING_MS right after a
-// measurement starts — an expanding ring + the mode label, distinct from
-// a plain page navigation.
+// measurement starts — bounded strictly inside the body zone (y=12..53) so
+// it never touches headers or the bottom bar.
 void drawStartSting(unsigned long ms, const char *label) {
   float t = (float)(ms - measurementStartAnimTime) / (float)ANIM_STING_MS;
   if (t > 1.0f)
     t = 1.0f;
-  int r = 4 + (int)(easeOutCubic(t) * 32);
-  display.drawCircle(64, 30, r, SSD1306_WHITE);
+  int r = 4 + (int)(easeOutCubic(t) * 14); // max r=18 -> y=14..50
+  display.drawCircle(64, 32, r, SSD1306_WHITE);
   if (r > 4)
-    display.drawCircle(64, 30, r - 4, SSD1306_WHITE);
+    display.drawCircle(64, 32, r - 4, SSD1306_WHITE);
+  // Pulsing inner fill: a smaller filled circle that throbs while expanding
+  int innerR = (int)(r * 0.25f + breathe01(ms, 200) * r * 0.12f);
+  if (innerR > 1 && innerR < r - 5)
+    display.fillCircle(64, 32, innerR, SSD1306_WHITE);
+  // Corner sparkle dots that stay inside y=12..52
+  if (r > 8) {
+    int sparkR = r + 2;
+    display.drawPixel(64 + sparkR, 32, SSD1306_WHITE);
+    display.drawPixel(64 - sparkR, 32, SSD1306_WHITE);
+    display.drawPixel(64, 32 + sparkR, SSD1306_WHITE);
+    display.drawPixel(64, 32 - sparkR, SSD1306_WHITE);
+  }
   display.setTextSize(1);
   int16_t bx, by;
   uint16_t bw, bh;
   display.getTextBounds(label, 0, 0, &bx, &by, &bw, &bh);
-  display.setCursor(64 - bw / 2, 27);
+  display.fillRect(64 - bw / 2 - 2, 28, bw + 4, 10, SSD1306_BLACK);
+  display.setCursor(64 - bw / 2, 29);
   display.print(label);
 }
 
@@ -374,8 +799,8 @@ bool justCompleted(PageState page, unsigned long ms) {
          (ms - measurementCompleteAnimTime) < ANIM_COMPLETE_MS;
 }
 
-// Quick checkmark + pop-ring flash, reusing drawBootCheck() so the tick
-// glyph matches the one used in the boot diagnostic checklist.
+// Quick checkmark + pop-ring flash, bounded inside y=14..50 so it never
+// collides with the header or bottom page dots.
 void drawCompleteCelebration(unsigned long ms) {
   float t = (float)(ms - measurementCompleteAnimTime) / (float)ANIM_COMPLETE_MS;
   if (t > 1.0f)
@@ -383,35 +808,34 @@ void drawCompleteCelebration(unsigned long ms) {
   float pop = 1.0f - fabsf(t - 0.3f) * 1.6f;
   if (pop < 0.35f)
     pop = 0.35f;
-  int r = (int)(11 * pop);
-  display.drawCircle(64, 26, r, SSD1306_WHITE);
+  int r = (int)(10 * pop);
+  display.drawCircle(64, 24, r, SSD1306_WHITE);
   drawBootCheck(60, 21);
   display.setTextSize(1);
-  display.setCursor(28, 44);
+  display.setCursor(25, 42);
   display.print("READING SAVED");
 }
 
 // Pulsing "reattach electrode" prompt for the ECG page's leads-off
-// state — replaces the old static text so it reads as alive, not frozen.
+// state — bounded inside body zone y=12..53.
 void drawLeadOffPrompt(unsigned long ms) {
   float p = breathe01(ms, 900);
-  int r = 6 + (int)(p * 5);
-  display.drawCircle(64, 22, r, SSD1306_WHITE);
-  display.drawLine(61, 22 - r - 5, 61, 22 - r + 2, SSD1306_WHITE);
-  display.drawLine(67, 22 - r - 5, 67, 22 - r + 2, SSD1306_WHITE);
+  int r = 6 + (int)(p * 4); // max r=10 -> top line min y=12
+  display.drawCircle(64, 26, r, SSD1306_WHITE);
+  display.drawLine(61, 26 - r - 4, 61, 26 - r + 1, SSD1306_WHITE);
+  display.drawLine(67, 26 - r - 4, 67, 26 - r + 1, SSD1306_WHITE);
   display.setTextSize(1);
   const char *msg = "REATTACH ELECTRODE";
   int16_t bx, by;
   uint16_t bw, bh;
   display.getTextBounds(msg, 0, 0, &bx, &by, &bw, &bh);
-  display.setCursor(64 - bw / 2, 44);
+  display.setCursor(64 - bw / 2, 43);
   display.print(msg);
 }
 
-// Small pulsing warning badge, top-right corner, drawn on top of
-// whichever page is active once battery_percent drops below
-// LOW_BATTERY_PCT. Purely a display overlay — never touches sysState
-// or powerSensors(), so it can never interrupt a running measurement.
+// Small pulsing warning badge, top-right corner (x=112..127, y=1..7), drawn on
+// top of whichever page is active once battery_percent drops below
+// LOW_BATTERY_PCT. Every page header stops at x<=109 so it never overlaps.
 void drawLowBatteryOverlay(unsigned long ms) {
   if (battery_percent >= LOW_BATTERY_PCT)
     return;
@@ -422,33 +846,59 @@ void drawLowBatteryOverlay(unsigned long ms) {
   display.fillRect(113, 2, 3, 5, SSD1306_WHITE); // low fill = warning look
 }
 
-// Brief "LINKED"/"LOST" flash the instant BLE connection state changes,
-// shown on whichever page is currently on screen (Home already has its
-// own persistent badge, so this is most useful away from Home).
+// Brief "LINKED"/"LOST" banner in the reserved footer (y=54..63), clearing the
+// entire footer row first so page dots or progress bars never peek through.
 void drawBleStateChangeOverlay(unsigned long ms) {
-  if (ms - bleStateChangeAnimTime >= ANIM_BLE_MS)
+  if (!bleStateChangeValid || (ms - bleStateChangeAnimTime >= ANIM_BLE_MS))
     return;
-  if ((((ms - bleStateChangeAnimTime) / 90) % 2) != 0)
-    return; // quick flicker
   const char *msg = bleStateChangeWasConnect ? "BLE LINKED" : "BLE LOST";
+  display.fillRect(0, 54, 128, 10, SSD1306_BLACK);
   display.setTextSize(1);
   int16_t bx, by;
   uint16_t bw, bh;
   display.getTextBounds(msg, 0, 0, &bx, &by, &bw, &bh);
-  int x = 64 - bw / 2, y = 55;
-  display.fillRect(x - 3, y - 2, bw + 6, 10, SSD1306_BLACK);
-  display.drawRect(x - 3, y - 2, bw + 6, 10, SSD1306_WHITE);
-  display.setCursor(x, y);
+  int x = 64 - bw / 2;
+  display.drawRect(x - 4, 54, bw + 8, 10, SSD1306_WHITE);
+  display.setCursor(x, 55);
   display.print(msg);
+}
+
+// Short message box in the reserved footer (y=54..63), clearing the entire
+// footer strip first so page dots/progress bars never collide on the sides.
+void drawToastOverlay(unsigned long ms) {
+  if (ms >= toastUntil || toastText[0] == 0)
+    return;
+  if (bleStateChangeValid && (ms - bleStateChangeAnimTime < ANIM_BLE_MS))
+    return;
+  display.fillRect(0, 54, 128, 10, SSD1306_BLACK);
+  display.setTextSize(1);
+  int16_t bx, by;
+  uint16_t bw, bh;
+  display.getTextBounds(toastText, 0, 0, &bx, &by, &bw, &bh);
+  int x = 64 - bw / 2;
+  display.drawRect(x - 4, 54, bw + 8, 10, SSD1306_WHITE);
+  display.setCursor(x, 55);
+  display.print(toastText);
+}
+
+// Five clearly separated indicators in the reserved footer (y=55..63).
+// Only drawn while idle: during a measurement the progress bar owns that row.
+// Every page body ends at y<=52 so there is always >= 5 px gap above the dots.
+void drawPageDots() {
+  if (sysState != SYS_IDLE)
+    return;
+  for (int i = 0; i < PAGE_COUNT; i++) {
+    int x = 40 + i * 12; // 12 px pitch: >= 6 px clear gap between indicators
+    if (i == (int)currentPage)
+      display.fillRect(x - 3, 58, 7, 3, SSD1306_WHITE);
+    else
+      display.fillRect(x - 1, 59, 3, 2, SSD1306_WHITE);
+  }
 }
 
 // ---------------------------------------------------------
 // BLE CALLBACKS
 // ---------------------------------------------------------
-void powerSensors(SystemState targetMode);
-void resetPpgDsp();
-void resetEcgWaveformPacker(); // forward decl: defined near core0TaskFunction,
-                               // used by powerSensors() below
 class MyServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer *pServer) { deviceConnected = true; }
   void onDisconnect(BLEServer *pServer) {
@@ -526,6 +976,7 @@ void powerSensors(SystemState targetMode) {
     leadOff = false;
     ecgBaselineSeeded = false;
     xQueueReset(ecgQueue);
+    resetEcgHistory();
     resetEcgWaveformPacker();
   } else if (targetMode == MEASURE_ECG) {
     digitalWrite(ECG_SDN_PIN, HIGH); // AD8232 ON
@@ -536,13 +987,12 @@ void powerSensors(SystemState targetMode) {
     leadOff = false;
     ecgBaselineSeeded = false;
     // Drop any stale samples left in the queue from the tail end of a
-    // previous ECG session (e.g. a session stopped mid-frame) so the
-    // new session's trace never opens with old data.
+    // previous ECG session so the new session's trace never opens with
+    // old data.
     xQueueReset(ecgQueue);
-    // Also reset the BLE waveform packer's partial-frame byte count —
-    // it's a task-lifetime local in core0TaskFunction(), so without
-    // this a session that ended mid-frame would splice its leftover
-    // bytes onto the start of the next session's first BLE frame.
+    resetEcgHistory();
+    // Also reset the BLE waveform packer's partial-frame byte count so a
+    // session that ended mid-frame can't splice leftovers onto the next one.
     resetEcgWaveformPacker();
   } else if (targetMode == MEASURE_SPO2) {
     digitalWrite(ECG_SDN_PIN, LOW); // AD8232 OFF
@@ -564,13 +1014,13 @@ void powerSensors(SystemState targetMode) {
       particleSensor.shutDown();
   }
   sysState = targetMode;
+  forceDisplayRedraw = true;
   measurementStartTime = millis();
   if (targetMode != SYS_IDLE) {
     measurementStartAnimTime =
         measurementStartTime; // triggers the brief "powering on" sting
     // Kick off a short fast-redraw burst so the sting/celebration
-    // animations actually get enough frames at ANIM_BURST_FPS_MS to
-    // read as motion, not a single jump cut, without permanently
+    // animations get enough frames to read as motion, without permanently
     // raising the display refresh rate (which would starve BLE).
     animBurstUntil = measurementStartTime + ANIM_STING_MS + 50;
   }
@@ -651,30 +1101,26 @@ uint32_t irBuffer[PPG_BUFFER_SIZE] = {0};
 uint8_t ppgHead = 0;
 uint8_t ppgSamples = 0; // how many slots hold real data
 
-#define FINGER_THRESHOLD 25000 // IR count threshold for finger presence
+// Calibrated optical thresholds:
+// Dual-channel validation rejects false finger-presence triggers caused by ambient
+// infrared lighting (e.g. halogen/incandescent bulbs) by requiring both channels.
+#define FINGER_THRESHOLD_IR 22000
+#define FINGER_THRESHOLD_RED 16000
 uint8_t fingerOffCounter = 0;
 float smoothed_hr = 0.0f;
 float smoothed_spo2 = 0.0f;
 
 // ---- Accuracy upgrades ----------------------------------------------
 // 1) Warm-up discard: the first PPG_WARMUP_READS Maxim outputs run on
-//    data contaminated by finger-insertion transients (contact pressure
-//    settling, blood re-perfusion). Previously the EMA seeded from that
-//    first (garbage) estimate and the slew-rate limiter made it crawl
-//    to the truth — the classic "140 -> 130 -> 90 -> settle" staircase.
-//    Those early outputs are now still computed (icon/UX works) but
-//    never enter the smoothed value or the result history.
+//    data contaminated by finger-insertion transients. They are still
+//    computed (icon/UX works) but never enter the smoothed value or the
+//    result history (kills the "140 -> 130 -> 90 -> settle" staircase).
 // 2) Perfusion-Index (PI) gate: windows whose IR AC/DC ratio is below
-//    PI_MIN_PERCENT carry almost no pulsatile information (hard finger
-//    press, cold fingers, ambient light) — their Maxim output is
-//    rejected so a bad window can't move the displayed value.
+//    PI_MIN_PERCENT carry almost no pulsatile information — rejected.
 // 3) Stability lock: 3 consecutive accepted readings within +/-2 SpO2
-//    points unlock a "stabilized" flag shown on the OLED and surfaced
-//    to the dashboard over BLE (flags bit 0x10).
-// 4) Median-of-last-5 final result: instead of reporting whatever the
-//    EMA happens to be at t=30s, the final saved value is the median of
-//    the last 5 accepted windows — outlier windows (motion spikes)
-//    can't sway the stored result the way a mean would.
+//    points unlock a "stabilized" flag (OLED + BLE flags bit 0x10).
+// 4) Median-of-last-5 final result instead of whatever the EMA is at
+//    t=30s — outlier windows (motion spikes) can't sway the stored result.
 #define PPG_WARMUP_READS 3 // ~3 s of buffer-fresh windows after fill
 #define PPG_HISTORY_LEN 5
 #define PI_MIN_PERCENT 0.10f // AC/DC < 0.1% = useless pulsatile signal
@@ -729,7 +1175,7 @@ void resetPpgDsp() {
 }
 
 void processSpO2AndHR(uint32_t redValue, uint32_t irValue, unsigned long t_n) {
-  if (irValue < FINGER_THRESHOLD) {
+  if (irValue < FINGER_THRESHOLD_IR || redValue < FINGER_THRESHOLD_RED) {
     // Debounce finger removal (~300ms = 8 samples @ 25sps)
     if (fingerOffCounter < 15)
       fingerOffCounter++;
@@ -832,9 +1278,7 @@ void processSpO2AndHR(uint32_t redValue, uint32_t irValue, unsigned long t_n) {
 
     // WARM-UP DISCARD: the first PPG_WARMUP_READS windows after buffer
     // fill straddle the finger-insertion transient. Their outputs are
-    // deliberately NOT fed to the smoother below — this is what used to
-    // seed the EMA at a false high value and produce the slow
-    // 140 -> 90 staircase as the slew limiter walked it down.
+    // deliberately NOT fed to the smoother below.
     bool warmup = ppgAlgoCount <= PPG_WARMUP_READS;
 
     if (warmup || ppgLowSignal) {
@@ -913,13 +1357,18 @@ void processSpO2AndHR(uint32_t redValue, uint32_t irValue, unsigned long t_n) {
 // CORE 0: ISOLATED SENSOR POLLING
 // ---------------------------------------------------------
 
-// BLE waveform packer state — was a plain function-local before, which
-// meant it silently persisted across ECG sessions instead of resetting.
-// Pulled out here (file scope) so powerSensors() can reset it cleanly
-// via resetEcgWaveformPacker() whenever a new ECG session starts.
+// BLE waveform packer state — file scope so powerSensors() can reset it
+// cleanly via resetEcgWaveformPacker() whenever a new ECG session starts.
 uint8_t ecgBleBuffer[16];
 uint8_t ecgBleBufferIdx = 0;
 void resetEcgWaveformPacker() { ecgBleBufferIdx = 0; }
+void resetEcgHistory() {
+  for (int i = 0; i < 128; i++)
+    ecgHistory[i] = 0;
+  ecgHead = 0;
+  ecgDecimator = 0;
+  ecgPeakAccum = 0;
+}
 
 void core0TaskFunction(void *pvParameters) {
   int16_t raw_sample;
@@ -927,9 +1376,6 @@ void core0TaskFunction(void *pvParameters) {
   // This task must also prove liveness to the watchdog: a locked I2C
   // bus (MAX30102/MLX90614) or a stuck queue receive here previously had
   // nothing to catch it, since only Core 1 registered with the TWDT.
-  // On a device with no local screen-based error console, a silent
-  // Core 0 hang meant vitals just stopped updating with no signal to
-  // the user or a way to recover short of a manual power cycle.
   esp_task_wdt_add(NULL);
 
   for (;;) {
@@ -979,17 +1425,23 @@ void core0TaskFunction(void *pvParameters) {
             }
           }
 
-          // Sweep speed decimation: record every 2nd sample (125 sps)
-          // so the 128-pixel window displays 1.024 seconds of cardiac rhythm
-          static uint8_t ecgDecimator = 0;
-          if ((++ecgDecimator % 2) == 0) {
-            int disp_val = (int)(filtered / 8.0);
-            if (disp_val > 26)
-              disp_val = 26;
-            if (disp_val < -26)
-              disp_val = -26;
-            ecgHistory[ecgHead] = (int8_t)disp_val;
+          // Sweep speed decimation: peak-preserving 4:1 (250 Hz -> 62.5 Hz)
+          // so the 128-pixel OLED shows ~2.05 seconds (2-3 cardiac cycles)
+          // while preserving full R-peak and S-wave heights for auto-scaling.
+          long clamped = lround(filtered);
+          if (clamped > 32767)
+            clamped = 32767;
+          if (clamped < -32767)
+            clamped = -32767;
+          int16_t s16 = (int16_t)clamped;
+          if (ecgDecimator == 0 || abs((int)s16) > abs((int)ecgPeakAccum)) {
+            ecgPeakAccum = s16;
+          }
+          if (++ecgDecimator >= 4) {
+            ecgHistory[ecgHead] = ecgPeakAccum;
             ecgHead = (ecgHead + 1) % 128;
+            ecgDecimator = 0;
+            ecgPeakAccum = 0;
           }
 
           if (deviceConnected) {
@@ -1048,59 +1500,57 @@ void drawProgressBar(int y, unsigned long elapsed, unsigned long total) {
 }
 
 void drawPageHome(unsigned long ms) {
-  // 1. Futuristic Header Frame
-  display.drawRoundRect(0, 0, 128, 14, 3, SSD1306_WHITE);
+  // Zone 1 — Header (y=0..10): stops well before x=112 low-battery badge
   display.setTextSize(1);
-  display.setCursor(18, 3);
+  display.setCursor(2, 1);
   display.print("SWASTHYASETU AI");
+  display.drawFastHLine(0, 10, 128, SSD1306_WHITE);
 
-  // 2. Animated Pulsing Heart Shield in Center
+  // Zone 2 — Body (y=12..52): strictly above Zone 3 footer (y=55..63)
+  // Center Pulsing Heart Shield
   bool pulse = (ms / 400) % 2 == 0;
   if (pulse) {
-    display.fillCircle(64, 30, 7, SSD1306_WHITE);
+    display.fillCircle(64, 27, 6, SSD1306_WHITE);
   } else {
-    display.drawCircle(64, 30, 7, SSD1306_WHITE);
+    display.drawCircle(64, 27, 6, SSD1306_WHITE);
   }
-  // Continuous "breathing" outer ring (sin-based radius, ~3s cycle) so
-  // the shield still reads as alive between beats, not just on/off.
-  int radarR = 10 + (int)(breathe01(ms, 3000) * 4); // 10..14 px
-  display.drawCircle(64, 30, radarR, SSD1306_WHITE);
-  // Animated rotating orbit dot
+  int radarR = 9 + (int)(breathe01(ms, 3000) * 3); // 9..12 px (y=15..39)
+  display.drawCircle(64, 27, radarR, SSD1306_WHITE);
   int angle = (ms / 12) % 360;
-  int dotX = 64 + (int)(14.0 * cos(angle * 3.14159 / 180.0));
-  int dotY = 30 + (int)(14.0 * sin(angle * 3.14159 / 180.0));
+  int dotX = 64 + (int)(12.0 * cos(angle * 3.14159 / 180.0));
+  int dotY = 27 + (int)(12.0 * sin(angle * 3.14159 / 180.0));
   display.fillRect(dotX - 1, dotY - 1, 3, 3, SSD1306_WHITE);
 
-  // 3. Left Side: Battery Status Meter
-  display.setCursor(2, 20);
+  // Left Side: Battery Status Meter (y=15..33)
+  display.setCursor(2, 15);
   display.print(battery_percent);
   display.print("%");
-  display.drawRect(2, 30, 16, 8, SSD1306_WHITE);
-  display.fillRect(18, 32, 2, 4, SSD1306_WHITE); // Battery terminal
+  display.drawRect(2, 25, 16, 8, SSD1306_WHITE);
+  display.fillRect(18, 27, 2, 4, SSD1306_WHITE); // Battery terminal
   int bFill = (battery_percent * 14) / 100;
   if (bFill > 14)
     bFill = 14;
   if (bFill < 1)
     bFill = 1;
-  display.fillRect(3, 31, bFill, 6, SSD1306_WHITE);
+  display.fillRect(3, 26, bFill, 6, SSD1306_WHITE);
 
-  // 4. Right Side: BLE Radio Status Badge
-  display.setCursor(88, 20);
+  // Right Side: BLE Radio Status Badge ("BLE" y=14..21, waves y=26..40)
+  display.setCursor(95, 14);
   display.print("BLE");
   if (deviceConnected) {
-    display.fillCircle(104, 33, 3, SSD1306_WHITE);
+    display.fillCircle(104, 33, 2, SSD1306_WHITE);
     int wave = (ms / 300) % 3;
     if (wave >= 1)
-      display.drawCircle(104, 33, 6, SSD1306_WHITE);
+      display.drawCircle(104, 33, 5, SSD1306_WHITE);
     if (wave >= 2)
-      display.drawCircle(104, 33, 9, SSD1306_WHITE);
+      display.drawCircle(104, 33, 7, SSD1306_WHITE);
   } else {
     display.drawCircle(104, 33, 3, SSD1306_WHITE);
   }
 
-  // 5. Bottom Status Banner Bar
-  display.drawLine(0, 47, 128, 47, SSD1306_WHITE);
-  display.setCursor(4, 51);
+  // Bottom Status Banner inside Body (y=42..52), clear of footer dots (y=58..60)
+  display.drawFastHLine(0, 42, 128, SSD1306_WHITE);
+  display.setCursor(4, 45);
   if (deviceConnected) {
     display.print("READY  [LINK OK]");
   } else {
@@ -1110,8 +1560,9 @@ void drawPageHome(unsigned long ms) {
 
 void drawPageSpO2(unsigned long ms) {
   display.setTextSize(1);
-  display.setCursor(0, 0);
+  display.setCursor(0, 1);
   display.print("PULSE OXIMETER");
+  display.drawFastHLine(0, 10, 128, SSD1306_WHITE);
 
   if (sysState == MEASURE_SPO2) {
     if (ms - measurementStartAnimTime < ANIM_STING_MS) {
@@ -1119,23 +1570,23 @@ void drawPageSpO2(unsigned long ms) {
       return;
     }
     if (!fingerPresent) {
-      display.setCursor(0, 20);
+      display.setCursor(0, 18);
       display.print("PLACE FINGER...");
-      display.setCursor(0, 32);
+      display.setCursor(0, 30);
       display.print("Rest gently on glass");
     } else if (ppgSamples < PPG_BUFFER_SIZE) {
-      display.setCursor(0, 20);
+      display.setCursor(0, 18);
       display.print("CALIBRATING...");
-      display.setCursor(0, 32);
+      display.setCursor(0, 30);
       display.print("Acquiring: ");
       display.print((ppgSamples * 100) / PPG_BUFFER_SIZE);
       display.print("%");
     } else if (ppgAlgoCount <= PPG_WARMUP_READS) {
       // Warm-up windows are deliberately discarded (insertion
       // transient) — tell the user instead of showing a fake number.
-      display.setCursor(0, 20);
+      display.setCursor(0, 18);
       display.print("SETTLING...");
-      display.setCursor(0, 32);
+      display.setCursor(0, 30);
       display.print("Hold finger still");
     } else {
       display.setCursor(0, 14);
@@ -1146,7 +1597,7 @@ void drawPageSpO2(unsigned long ms) {
       display.print("SpO2: ");
       display.print(current_spo2);
       display.print(" %");
-      display.setCursor(0, 36);
+      display.setCursor(0, 34);
       if (ppgLowSignal) {
         display.print("Low signal - relax");
       } else if (spo2Locked) {
@@ -1158,179 +1609,408 @@ void drawPageSpO2(unsigned long ms) {
           display.print(".");
       }
       if (showHeartIcon)
-        display.drawBitmap(100, 14, bmp_heart_16, 16, 16, SSD1306_WHITE);
+        display.drawBitmap(104, 15, bmp_heart_16, 16, 16, SSD1306_WHITE);
     }
 
     unsigned long elapsed = ms - measurementStartTime;
     if (measurementDuration == 0) {
-      display.setCursor(0, 48);
+      display.setCursor(0, 45);
       display.setTextSize(1);
       unsigned int sec = (unsigned int)(elapsed / 1000);
       char tbuf[24];
       snprintf(tbuf, sizeof(tbuf), "LIVE %02u:%02u [CONT]", sec / 60, sec % 60);
       display.print(tbuf);
-      drawProgressBar(58, elapsed, 0);
-    } else {
-      drawProgressBar(46, elapsed, measurementDuration);
     }
+    drawProgressBar(57, elapsed, measurementDuration);
   } else if (justCompleted(PAGE_SPO2, ms)) {
     drawCompleteCelebration(ms);
   } else {
-    display.setCursor(0, 24);
+    display.setCursor(0, 16);
     display.print("Last: ");
     display.print(current_spo2);
     display.print("% | ");
     display.print(current_hr);
     display.print("bpm");
-    display.setCursor(0, 44);
-    display.print("Hold TCH1 to Start");
+    display.setCursor(0, 30);
+    display.print("BTN1: Start 30s");
+    display.setCursor(0, 42);
+    display.print("Hold BTN1: Continuous");
   }
 }
 
 void drawPageECG(unsigned long ms) {
+  display.setTextSize(1);
+
   if (sysState == MEASURE_ECG || sysState == MEASURE_DUAL) {
+    unsigned long elapsed = ms - measurementStartTime;
     if (ms - measurementStartAnimTime < ANIM_STING_MS) {
+      display.setCursor(0, 1);
+      display.print(sysState == MEASURE_DUAL ? "DUAL MONITOR" : "ECG MONITOR");
+      display.drawFastHLine(0, 10, 128, SSD1306_WHITE);
       drawStartSting(ms, sysState == MEASURE_DUAL ? "DUAL" : "ECG");
       return;
     }
-    // Draw Full Screen Scrolling Graph
-    for (int i = 0; i < 128; i += 16)
-      display.drawFastVLine(i, 0, 56, SSD1306_WHITE);
+
     if (leadOff) {
-      drawLeadOffPrompt(
-          ms); // pulsing prompt instead of static frozen-looking text
+      display.setCursor(0, 1);
+      display.print("ECG");
+      if (measurementDuration == 0) {
+        unsigned int sec = (unsigned int)(elapsed / 1000);
+        char tbuf[12];
+        snprintf(tbuf, sizeof(tbuf), "%02u:%02u[C]", sec / 60, sec % 60);
+        display.setCursor(57, 1);
+        display.print(tbuf);
+      }
+      display.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+      drawLeadOffPrompt(ms);
+      drawProgressBar(57, elapsed, measurementDuration);
       return;
     }
-    int ptr = ecgHead, prev_x = 0, prev_y = 28 - ecgHistory[ptr];
-    for (int x = 1; x < 128; x++) {
-      ptr = (ptr + 1) % 128;
-      int y = 28 - ecgHistory[ptr];
-      if (y < 0)
-        y = 0;
-      if (y > 55)
-        y = 55;
-      if (x < 126)
-        display.drawFastVLine(x + 1, 0, 56, SSD1306_BLACK);
-      display.drawLine(prev_x, prev_y, x, y, SSD1306_WHITE);
-      prev_x = x;
-      prev_y = y;
+
+    // Zone 1 — Header (y=0..10): compact values so DUAL never collides with timer or low-batt
+    char hdrLeft[16];
+    if (sysState == MEASURE_DUAL) {
+      if (current_hr > 0 && current_spo2 > 0)
+        snprintf(hdrLeft, sizeof(hdrLeft), "%uB %u%%", current_hr, current_spo2);
+      else if (current_hr > 0)
+        snprintf(hdrLeft, sizeof(hdrLeft), "%uB --%%", current_hr);
+      else if (current_spo2 > 0)
+        snprintf(hdrLeft, sizeof(hdrLeft), "--B %u%%", current_spo2);
+      else
+        snprintf(hdrLeft, sizeof(hdrLeft), "--B --%%");
+    } else {
+      if (current_hr > 0)
+        snprintf(hdrLeft, sizeof(hdrLeft), "%u BPM", current_hr);
+      else
+        snprintf(hdrLeft, sizeof(hdrLeft), "-- BPM");
+    }
+    display.setCursor(0, 1);
+    display.print(hdrLeft);
+
+    if (measurementDuration == 0) {
+      unsigned int sec = (unsigned int)(elapsed / 1000);
+      char tbuf[12];
+      snprintf(tbuf, sizeof(tbuf), "%02u:%02u[C]", sec / 60, sec % 60);
+      display.setCursor(57, 1);
+      display.print(tbuf);
     }
     if (showHeartIcon)
-      display.fillCircle(120, 6, 3, SSD1306_WHITE); // Pulse indicator
-    display.setTextSize(1);
-    display.setCursor(2, 2);
-    if (current_hr > 0) {
-      display.print(current_hr);
-      display.print(" BPM");
-      if (sysState == MEASURE_DUAL && current_spo2 > 0) {
-        display.print(" | ");
-        display.print(current_spo2);
-        display.print("%");
-      }
+      display.fillCircle(108, 4, 2, SSD1306_WHITE); // clear of x=112..127 low-batt badge
+    display.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+
+    // Zone 2 — Auto-scaled ECG Graph Viewport (y=12..53), matching phone strip auto-range
+    int16_t buf[128];
+    uint8_t headSnap = ecgHead;
+    for (int i = 0; i < 128; i++)
+      buf[i] = ecgHistory[(headSnap + i) & 127];
+
+    int32_t lo = buf[0], hi = buf[0];
+    for (int i = 1; i < 128; i++) {
+      if (buf[i] < lo)
+        lo = buf[i];
+      if (buf[i] > hi)
+        hi = buf[i];
     }
-    unsigned long elapsed = ms - measurementStartTime;
-    if (measurementDuration == 0) {
-      display.setCursor(70, 2);
-      unsigned int sec = (unsigned int)(elapsed / 1000);
-      char tbuf[16];
-      snprintf(tbuf, sizeof(tbuf), "%02u:%02u [C]", sec / 60, sec % 60);
-      display.print(tbuf);
-      drawProgressBar(58, elapsed, 0);
-    } else {
-      drawProgressBar(58, elapsed, measurementDuration);
+    // Minimum span floor prevents idle noise from inflating across the screen
+    const int32_t MIN_SPAN = 200;
+    int32_t span = hi - lo;
+    if (span < MIN_SPAN) {
+      int32_t mid = (lo + hi) / 2;
+      lo = mid - (MIN_SPAN / 2);
+      hi = mid + (MIN_SPAN / 2);
+      span = MIN_SPAN;
     }
+
+    const int Y_TOP = 12;
+    const int Y_BOTTOM = 53;
+    const int Y_PAD = 2; // headroom inside viewport
+    const int USABLE_H = (Y_BOTTOM - Y_PAD) - (Y_TOP + Y_PAD); // 37 px
+
+    // Subtle dotted zero-baseline + top/bottom scale ticks (no solid bars crossing trace)
+    int yZero = (lo <= 0 && hi >= 0)
+                    ? (Y_BOTTOM - Y_PAD) - (int)(((int32_t)(0 - lo) * USABLE_H) / span)
+                    : (Y_TOP + Y_BOTTOM) / 2;
+    if (yZero < Y_TOP)
+      yZero = Y_TOP;
+    if (yZero > Y_BOTTOM)
+      yZero = Y_BOTTOM;
+    for (int x = 0; x < 128; x += 4)
+      display.drawPixel(x, yZero, SSD1306_WHITE);
+    for (int x = 0; x < 128; x += 32) {
+      display.drawPixel(x, Y_TOP, SSD1306_WHITE);
+      display.drawPixel(x, Y_BOTTOM, SSD1306_WHITE);
+    }
+
+    auto mapEcgY = [&](int32_t v) -> int {
+      int y = (Y_BOTTOM - Y_PAD) - (int)(((v - lo) * USABLE_H) / span);
+      if (y < Y_TOP)
+        y = Y_TOP;
+      if (y > Y_BOTTOM)
+        y = Y_BOTTOM;
+      return y;
+    };
+
+    int prev_y = mapEcgY(buf[0]);
+    for (int x = 1; x < 128; x++) {
+      int y = mapEcgY(buf[x]);
+      display.drawLine(x - 1, prev_y, x, y, SSD1306_WHITE);
+      prev_y = y;
+    }
+
+    // Zone 3 — Footer progress bar (y=57..62)
+    drawProgressBar(57, elapsed, measurementDuration);
   } else if (justCompleted(PAGE_ECG, ms)) {
-    display.setTextSize(1);
-    display.setCursor(0, 0);
+    display.setCursor(0, 1);
     display.print("ECG MONITOR");
+    display.drawFastHLine(0, 10, 128, SSD1306_WHITE);
     drawCompleteCelebration(ms);
   } else {
-    display.setTextSize(1);
-    display.setCursor(0, 0);
+    display.setCursor(0, 1);
     display.print("ECG MONITOR");
-    display.setCursor(0, 24);
-    display.print("Hold TCH1 to Start");
-    display.setCursor(0, 36);
-    display.print("(30s Trace)");
+    display.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+    display.setCursor(0, 20);
+    display.print("BTN1: Start 30s ECG");
+    display.setCursor(0, 34);
+    display.print("Hold: ECG+SpO2 Dual");
   }
 }
 
 void drawPageTemp(unsigned long ms) {
   display.setTextSize(1);
-  display.setCursor(0, 0);
+  display.setCursor(0, 1);
   display.print("BODY TEMPERATURE");
+  display.drawFastHLine(0, 10, 128, SSD1306_WHITE);
 
   if (sysState == MEASURE_TEMP) {
     if (ms - measurementStartAnimTime < ANIM_STING_MS) {
       drawStartSting(ms, "TEMP");
       return;
     }
-    // Thermometer fill animation
-    display.drawRect(58, 14, 8, 30, SSD1306_WHITE);
-    display.drawCircle(62, 46, 6, SSD1306_WHITE);
+    // Thermometer fill animation inside Body Zone (y=13..50)
+    display.drawRect(58, 13, 8, 28, SSD1306_WHITE);
+    display.drawCircle(62, 45, 5, SSD1306_WHITE);
 
     unsigned long elapsed = ms - measurementStartTime;
-    int fillHeight = (elapsed * 30) / measurementDuration;
-    if (fillHeight > 30)
-      fillHeight = 30;
+    // measurementDuration == 0 (continuous, only reachable over BLE) used
+    // to divide by zero here — use a looping 5 s fill instead.
+    unsigned long dur = (measurementDuration > 0) ? measurementDuration : 5000UL;
+    unsigned long phase = (measurementDuration > 0) ? elapsed : (elapsed % dur);
+    int fillHeight = (int)((phase * 26UL) / dur);
+    if (fillHeight > 26)
+      fillHeight = 26;
 
-    display.fillCircle(62, 46, 4, SSD1306_WHITE);                        // Bulb
-    display.fillRect(60, 44 - fillHeight, 4, fillHeight, SSD1306_WHITE); // Stem
+    display.fillCircle(62, 45, 3, SSD1306_WHITE);                        // Bulb
+    display.fillRect(60, 40 - fillHeight, 4, fillHeight, SSD1306_WHITE); // Stem
+    drawProgressBar(57, elapsed, measurementDuration);
   } else if (justCompleted(PAGE_TEMP, ms)) {
     drawCompleteCelebration(
         ms); // median-of-5 landed — make the fresh reading obvious
   } else {
     display.setTextSize(2);
-    display.setCursor(20, 20);
+    display.setCursor(20, 18);
     display.print(current_temp, 1);
     display.print("C");
     display.setTextSize(1);
-    display.setCursor(0, 44);
-    display.print("Hold TCH1 to Start");
+    display.setCursor(0, 42);
+    display.print("BTN1: Start");
   }
 }
 
 void drawPageSys() {
   display.setTextSize(1);
-  display.setCursor(0, 0);
+  display.setCursor(0, 1);
   display.print("SYSTEM STATUS");
-  display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
+  display.setCursor(84, 1);
+  display.print(soundMuted ? "SND-" : "SND+"); // sound ON / muted (BTN3 hold)
+  display.drawFastHLine(0, 10, 128, SSD1306_WHITE);
 
-  display.setCursor(0, 12);
-  display.print("Bat: ");
-  display.print(battery_percent);
-  display.print("% (");
-  display.print(current_battery_v, 2);
-  display.print("V)");
+  // 5 bounded lines (<=21 chars each) at y=13..52, strictly above footer (y=55..63)
+  char line[22];
 
-  display.setCursor(0, 22);
-  display.print("SQI E:");
-  display.print(current_ecg_sqi);
-  display.print(" P:");
-  display.print(current_ppg_sqi);
-  if (current_dual_concordance == DUAL_CONCORDANT) {
-    display.print(" [OK]");
-  } else if (current_dual_concordance == DUAL_PHYSIOLOGICAL_DIVERGENCE) {
-    display.print(" [DIV]");
+  snprintf(line, sizeof(line), "Bat: %d%% (%.2fV)", battery_percent,
+           current_battery_v);
+  display.setCursor(0, 13);
+  display.print(line);
+
+  const char *sqiTag = "";
+  if (current_dual_concordance == DUAL_CONCORDANT)
+    sqiTag = " [OK]";
+  else if (current_dual_concordance == DUAL_PHYSIOLOGICAL_DIVERGENCE)
+    sqiTag = " [DIV]";
+  snprintf(line, sizeof(line), "SQI E:%u P:%u%s", current_ecg_sqi,
+           current_ppg_sqi, sqiTag);
+  display.setCursor(0, 21);
+  display.print(line);
+
+  snprintf(line, sizeof(line), "Sens MLX:%c MAX:%c", mlxFound ? '+' : '-',
+           maxFound ? '+' : '-');
+  display.setCursor(0, 29);
+  display.print(line);
+
+  snprintf(line, sizeof(line), "Aux  ENV:%c IMU:%c", bmeFound ? '+' : '-',
+           mpuFound ? '+' : '-');
+  display.setCursor(0, 37);
+  display.print(line);
+
+  const char *bleSt = deviceConnected ? "LINKED" : "ADV";
+  if (bleFrames >= 10000U)
+    snprintf(line, sizeof(line), "BLE:%s Tx:%uk", bleSt, bleFrames / 1000U);
+  else
+    snprintf(line, sizeof(line), "BLE:%s Tx:%u", bleSt, bleFrames);
+  display.setCursor(0, 45);
+  display.print(line);
+}
+
+// ---------------------------------------------------------
+// MEASUREMENT CONTROL + BUTTON ACTIONS (Core 1)
+// ---------------------------------------------------------
+
+// Start a test from the buttons. Duration 0 = continuous. Duration is set
+// BEFORE powerSensors() flips sysState, so the UI never sees a stale value.
+void startSession(SystemState mode, PageState page, unsigned long durMs) {
+  measurementDuration = durMs;
+  currentPage = page;
+  powerSensors(mode);
+}
+
+// Finalize + stop the running measurement (auto-timeout OR manual stop).
+// Computes the final reading exactly like the original code did, then plays
+// the "reading saved" celebration + jingle. If there is nothing to save
+// (e.g. stopped before any valid SpO2 window) it says so instead of
+// pretending a reading was saved.
+void finishMeasurement(unsigned long now) {
+  bool hasReading = true;
+  if (sysState == MEASURE_TEMP) {
+    if (mlxFound) {
+      // Grab any remaining samples immediately rather than waiting out
+      // the normal 100ms spacing — the reading window has already
+      // elapsed (or the user stopped it), so finish up now.
+      while (tempSampleCount < 5) {
+        tempSamples[tempSampleCount++] = mlx.readObjectTempC();
+        esp_task_wdt_reset();
+      }
+      float t = medianOf5(tempSamples) + 2.0f; // median + empirical skin->core offset
+      if (!isnan(t))
+        current_temp = t;
+      else
+        hasReading = false;
+      tempSampleCount = 0;
+    } else {
+      hasReading = false;
+    }
+  } else if (sysState == MEASURE_SPO2) {
+    // Final result = MEDIAN of the last PPG_HISTORY_LEN accepted windows
+    // (the steady tail of the session), NOT whatever the EMA happened to
+    // be at timeout. Requires >=3 accepted windows — otherwise the last
+    // smoothed value (or 0 if there never was one) stands.
+    if (nSpo2Hist >= 3)
+      current_spo2 = (uint16_t)medianOfI32(spo2Hist, nSpo2Hist);
+    if (nHrHist >= 3)
+      current_hr = (uint16_t)medianOfI32(hrHist, nHrHist);
+    hasReading = (current_spo2 > 0);
+  } else if (sysState == MEASURE_DUAL) {
+    // Finalize steady-tail SpO2 median during Dual Guardian sessions too
+    if (nSpo2Hist >= 3)
+      current_spo2 = (uint16_t)medianOfI32(spo2Hist, nSpo2Hist);
   }
 
-  display.setCursor(0, 32);
-  display.print("Sensors: MLX:");
-  display.print(mlxFound ? "+" : "-");
-  display.print(" MAX:");
-  display.print(maxFound ? "+" : "-");
+  if (hasReading) {
+    // Capture which page just finalized (and when) *before* powerSensors()
+    // flips sysState back to idle, so the completion celebration knows
+    // which page's summary view to decorate.
+    measurementCompleteAnimTime = now;
+    measurementCompletePage = currentPage;
+    sndPlay(SND_COMPLETE);
+  } else {
+    measurementCompletePage = PAGE_HOME; // no celebration
+    showToast("NO READING", 1500, now);
+    sndPlay(SND_STOP);
+  }
+  sndSkipStopCue = true; // the state-edge detector must not add a 2nd "stop" sound
+  powerSensors(SYS_IDLE); // Done, back to sleep
+  // Extend the fast-redraw burst so the "reading saved" celebration also
+  // gets enough frames.
+  animBurstUntil = now + ANIM_COMPLETE_MS + 50;
+}
 
-  display.setCursor(0, 42);
-  display.print("Aux Bus: ENV:");
-  display.print(bmeFound ? "+" : "-");
-  display.print(" IMU:");
-  display.print(mpuFound ? "+" : "-");
+void toggleMute(unsigned long now) {
+  soundMuted = !soundMuted;
+  muteDirty = true; // saved to flash later, when idle (flash writes stall the cache)
+  muteChangedAt = now;
+  sndPlay(soundMuted ? SND_MUTE : SND_UNMUTE);
+  showToast(soundMuted ? "SOUND OFF" : "SOUND ON", 1000, now);
+}
 
-  display.setCursor(0, 52);
-  display.print("BLE: ");
-  display.print(deviceConnected ? "LINKED" : "ADV");
-  display.print(" Tx:");
-  display.print(bleFrames);
+void denyAction(const char *msg, unsigned long now) {
+  showToast(msg, 1200, now);
+  sndPlay(SND_DENIED);
+}
+
+void handleButtonEvent(uint8_t btn, uint8_t ev, unsigned long now) {
+  ledButtonFlashUntil = now + 40; // 40 ms optical feedback flash on any button tap
+  bool idle = (sysState == SYS_IDLE);
+  PageState pg = currentPage;
+
+  if (btn == BTNID_START) {
+    if (ev == BTNEV_SHORT) {
+      if (!idle) {
+        denyAction("HOLD BTN1 TO STOP", now);
+        return;
+      }
+      if (pg == PAGE_SPO2)
+        startSession(MEASURE_SPO2, PAGE_SPO2, 30000);
+      else if (pg == PAGE_ECG)
+        startSession(MEASURE_ECG, PAGE_ECG, 30000);
+      else if (pg == PAGE_TEMP)
+        startSession(MEASURE_TEMP, PAGE_TEMP, 5000);
+      else
+        denyAction("PICK A TEST: NEXT>", now);
+    } else if (ev == BTNEV_LONG) {
+      if (!idle) { // hold while measuring = STOP and save
+        finishMeasurement(now);
+        return;
+      }
+      if (pg == PAGE_SPO2)
+        startSession(MEASURE_SPO2, PAGE_SPO2, 0); // continuous SpO2
+      else if (pg == PAGE_ECG)
+        startSession(MEASURE_DUAL, PAGE_ECG, 0); // ECG + SpO2 guardian, continuous
+      else if (pg == PAGE_TEMP)
+        startSession(MEASURE_TEMP, PAGE_TEMP, 5000);
+      else
+        denyAction("PICK A TEST: NEXT>", now);
+    }
+    return;
+  }
+
+  if (btn == BTNID_NEXT) {
+    if (!idle) {
+      denyAction("TEST RUNNING", now);
+      return;
+    }
+    if (ev == BTNEV_SHORT) {
+      changePage(+1, now);
+      sndPlay(SND_CLICK);
+    } else if (ev == BTNEV_LONG) {
+      if (pg != PAGE_HOME) {
+        goHome(now);
+        sndPlay(SND_HOME);
+      }
+    }
+    return;
+  }
+
+  if (btn == BTNID_BACK) {
+    if (ev == BTNEV_LONG) { // mute works any time, even mid-measurement
+      toggleMute(now);
+      return;
+    }
+    if (!idle) {
+      denyAction("TEST RUNNING", now);
+      return;
+    }
+    changePage(-1, now);
+    sndPlay(SND_BACK);
+  }
 }
 
 // ---------------------------------------------------------
@@ -1339,6 +2019,16 @@ void drawPageSys() {
 void core1TaskFunction(void *pvParameters) {
   unsigned long last_telemetry = 0;
   unsigned long last_display = 0;
+
+  // Per-loop edge-detection memory for the sound cues (Core 1 only)
+  SystemState lastSysSeen = SYS_IDLE;
+  bool lastBeatSeen = false;
+  bool lastFingerSeen = false;
+  bool lastLockSeen = false;
+  bool lastLeadOffSeen = false;
+  unsigned long lastLeadOffBeep = 0;
+  unsigned long lastLowBattBeep = 0;
+  bool lowBattBeeped = false;
 
   // Task watchdog: Core 1 (UI + BLE) must prove liveness every 5 s.
   // A hung display loop or stalled BLE stack now triggers a clean
@@ -1349,49 +2039,11 @@ void core1TaskFunction(void *pvParameters) {
     esp_task_wdt_reset();
     unsigned long current_time = millis();
 
-    // Navigation (Tap TCH2 = Next Page)
-    if (digitalRead(TOUCH_PIN_2) == HIGH &&
-        (current_time - lastTouchTime2 > 300)) {
-      if (sysState == SYS_IDLE) { // Only allow navigation if idle
-        currentPage = (PageState)((currentPage + 1) % 5);
-      }
-      lastTouchTime2 = current_time;
-    }
-
-    // Context-Aware Trigger (Hold TCH1 = Start Measure)
-    if (digitalRead(TOUCH_PIN_1) == HIGH) {
-      if (touch1PressStart == 0)
-        touch1PressStart = current_time;
-      else if (current_time - touch1PressStart > 1000) {
-        if (sysState == SYS_IDLE) {
-          if (currentPage == PAGE_SPO2) {
-            powerSensors(MEASURE_SPO2);
-            measurementDuration = 30000;
-          } else if (currentPage == PAGE_ECG) {
-            powerSensors(MEASURE_ECG);
-            measurementDuration = 30000;
-          } else if (currentPage == PAGE_TEMP) {
-            powerSensors(MEASURE_TEMP);
-            measurementDuration = 5000;
-          }
-        } else {
-          // Manual stop: user holds touch button during active/continuous
-          // measurement
-          if (sysState == MEASURE_SPO2) {
-            if (nSpo2Hist >= 3)
-              current_spo2 = (uint16_t)medianOfI32(spo2Hist, nSpo2Hist);
-            if (nHrHist >= 3)
-              current_hr = (uint16_t)medianOfI32(hrHist, nHrHist);
-          }
-          measurementCompleteAnimTime = current_time;
-          measurementCompletePage = currentPage;
-          powerSensors(SYS_IDLE);
-          animBurstUntil = current_time + ANIM_COMPLETE_MS + 50;
-        }
-        touch1PressStart = 0;
-      }
-    } else {
-      touch1PressStart = 0;
+    // Buttons: events come from the audio/input task (debounced, 5 ms polled)
+    uint8_t evCode;
+    while (btnEventQueue != NULL &&
+           xQueueReceive(btnEventQueue, &evCode, 0) == pdTRUE) {
+      handleButtonEvent(evCode >> 4, evCode & 0x0F, current_time);
     }
 
     // Measurement Timer State Machine
@@ -1404,10 +2056,8 @@ void core1TaskFunction(void *pvParameters) {
       // input, BLE telemetry and the display for ~400ms on every
       // single temp reading. This keeps the reads on Core 1
       // deliberately: the MLX90614 and the OLED share the same
-      // Wire bus, so moving the reads to Core 0 to "free up" Core 1
-      // would trade a 400ms UI stall for a genuine two-core I2C bus
-      // race — strictly worse for a device with no bus-arbitration
-      // mutex around Wire.
+      // Wire bus, so moving the reads to Core 0 would trade a 400ms
+      // UI stall for a genuine two-core I2C bus race.
       if (sysState == MEASURE_TEMP && mlxFound &&
           (measurementDuration == 0 || elapsed <= measurementDuration)) {
         if (tempSampleCount < 5 && current_time - tempLastSampleTime >= 100) {
@@ -1419,40 +2069,7 @@ void core1TaskFunction(void *pvParameters) {
       // Only auto-finalize if measurementDuration is non-zero (0 =
       // Continuous/Infinite)
       if (measurementDuration > 0 && elapsed > measurementDuration) {
-        // Finalize specific readings
-        if (sysState == MEASURE_TEMP && mlxFound) {
-          // Grab any remaining samples immediately rather than
-          // waiting out the normal 100ms spacing — the reading
-          // window has already elapsed, so finish up now.
-          while (tempSampleCount < 5) {
-            tempSamples[tempSampleCount++] = mlx.readObjectTempC();
-            esp_task_wdt_reset();
-          }
-          current_temp = medianOf5(tempSamples) +
-                         2.0; // median + empirical skin->core offset
-          tempSampleCount = 0;
-        } else if (sysState == MEASURE_SPO2) {
-          // Final result = MEDIAN of the last PPG_HISTORY_LEN accepted
-          // windows (the steady tail of the 30s session), NOT whatever
-          // the EMA happened to be at timeout. A median is robust to
-          // one or two outlier windows; a mean of the whole session
-          // would still leak the insertion transient. Requires >=3
-          // accepted windows — otherwise the last smoothed value (or
-          // 0 if there never was one) stands as "no reliable reading".
-          if (nSpo2Hist >= 3)
-            current_spo2 = (uint16_t)medianOfI32(spo2Hist, nSpo2Hist);
-          if (nHrHist >= 3)
-            current_hr = (uint16_t)medianOfI32(hrHist, nHrHist);
-        }
-        // Capture which page just finalized (and when) *before* powerSensors()
-        // flips sysState back to idle, so the completion celebration knows
-        // which page's summary view to decorate.
-        measurementCompleteAnimTime = current_time;
-        measurementCompletePage = currentPage;
-        powerSensors(SYS_IDLE); // Done, back to sleep
-        // Extend the fast-redraw burst so the "reading saved"
-        // celebration also gets enough frames.
-        animBurstUntil = current_time + ANIM_COMPLETE_MS + 50;
+        finishMeasurement(current_time);
       }
     }
 
@@ -1462,6 +2079,7 @@ void core1TaskFunction(void *pvParameters) {
     // and non-blocking.
     if (deviceConnected != lastDeviceConnectedSeen) {
       lastDeviceConnectedSeen = deviceConnected;
+      bleStateChangeValid = true;
       bleStateChangeAnimTime = current_time;
       bleStateChangeWasConnect = deviceConnected;
       // A BLE state flip is exactly the kind of short-lived flash
@@ -1471,6 +2089,105 @@ void core1TaskFunction(void *pvParameters) {
       // blinks for "connected", 4 for "disconnected".
       ledBleBlinkStartTime = current_time;
       ledBleBlinkPulsesLeft = deviceConnected ? 2 : 4;
+      sndPlay(deviceConnected ? SND_BLE_ON : SND_BLE_OFF);
+    }
+
+    // ---- SOUND CUES (edge-detected here so they work for button AND BLE
+    // ---- initiated actions, and never run inside the BLE callback) ----
+    {
+      SystemState sNow = sysState;
+      bool ecgActive = (sNow == MEASURE_ECG || sNow == MEASURE_DUAL);
+      bool spo2Active = (sNow == MEASURE_SPO2);
+
+      if (sNow != lastSysSeen) {
+        if (sNow != SYS_IDLE) {
+          sndPlay(SND_START);
+          lastBeatSeen = showHeartIcon;
+          lastFingerSeen = false;
+          lastLockSeen = false;
+          lastLeadOffSeen = false;
+          lastLeadOffBeep = current_time;
+        } else if (sndSkipStopCue) {
+          sndSkipStopCue = false; // finishMeasurement() already played its sound
+        } else {
+          sndPlay(SND_STOP); // stopped remotely (BLE command 0x00)
+        }
+        lastSysSeen = sNow;
+      }
+
+      // Heartbeat beep, pulse-oximeter style: pitch follows SpO2.
+      bool beat = showHeartIcon;
+      if (beat && !lastBeatSeen) {
+        bool beatOk = false;
+#if BEEP_ON_BEAT_SPO2
+        if (spo2Active && fingerPresent && !ppgLowSignal &&
+            ppgSamples >= PPG_BUFFER_SIZE)
+          beatOk = true;
+#endif
+#if BEEP_ON_BEAT_ECG
+        if (ecgActive && !leadOff)
+          beatOk = true;
+#endif
+        if (beatOk) {
+          uint16_t s = current_spo2;
+          uint16_t f = 2200;
+          if (s >= 80) {
+            if (s > 100)
+              s = 100;
+            f = 1800 + (s - 80) * 40; // 80% -> 1800 Hz ... 100% -> 2600 Hz
+          }
+          sndPlayArg(SND_BEAT, f);
+        }
+      }
+      lastBeatSeen = beat;
+
+      // Finger on / off and "LOCKED" ding (SpO2 only; kept quiet during ECG)
+      if (spo2Active) {
+        bool fp = fingerPresent;
+        if (fp != lastFingerSeen) {
+          sndPlay(fp ? SND_FINGER_ON : SND_FINGER_OFF);
+          lastFingerSeen = fp;
+        }
+        if (spo2Locked && !lastLockSeen)
+          sndPlay(SND_LOCKED);
+        lastLockSeen = spo2Locked;
+      }
+
+      // ECG lead-off warning: 3 beeps every 5 s once 3 s have passed since
+      // the start (gives time to attach), and a tick when contact returns.
+      if (ecgActive) {
+        bool lo = leadOff;
+        if (lo) {
+          if (current_time - measurementStartTime > 3000 &&
+              current_time - lastLeadOffBeep > 5000) {
+            sndPlay(SND_LEAD_OFF);
+            lastLeadOffBeep = current_time;
+          }
+        } else if (lastLeadOffSeen) {
+          sndPlay(SND_LEAD_OK);
+        }
+        lastLeadOffSeen = lo;
+      }
+
+#if LOW_BATT_BEEP
+      // Low battery: warn every 60 s, idle only (never beep over a recording).
+      // Reset latched state once voltage recovers cleanly above threshold + 2%.
+      if (battery_percent >= LOW_BATTERY_PCT + 2) {
+        lowBattBeeped = false;
+      } else if (sNow == SYS_IDLE && battery_v_smoothed >= 0.0f &&
+                 current_time > 8000 && battery_percent < LOW_BATTERY_PCT &&
+                 (!lowBattBeeped || current_time - lastLowBattBeep > 60000UL)) {
+        sndPlay(SND_LOW_BATT);
+        lastLowBattBeep = current_time;
+        lowBattBeeped = true;
+      }
+#endif
+
+      // Save the sound ON/OFF setting once things are quiet (flash write).
+      if (muteDirty && sNow == SYS_IDLE && (current_time - muteChangedAt) > 1500) {
+        prefs.putBool("mute", soundMuted);
+        muteDirty = false;
+      }
     }
 
     // Drive the status LED every pass (cheap digitalWrite, no delay) so
@@ -1483,33 +2200,27 @@ void core1TaskFunction(void *pvParameters) {
       last_telemetry = current_time;
 
       // Raw per-call reading already averages 8 ADC samples, but that
-      // alone still lets normal divider/ADC noise move the value
-      // enough to flip battery_percent back and forth between two
-      // adjacent table steps every 250ms (e.g. 83/81/82/83...). An
-      // exponential moving average across *readings* (not just within
-      // one reading) fixes that: each new sample only nudges the
-      // running value by 10%, so isolated noise gets absorbed and the
-      // displayed number only moves when the battery is actually
-      // trending up or down. alpha=0.1 settles in a few seconds —
-      // fast enough to track real discharge, slow enough to kill jitter.
+      // alone still lets normal divider/ADC noise flip battery_percent
+      // between adjacent table steps. An exponential moving average
+      // across *readings* fixes that: each new sample only nudges the
+      // running value by 10%. alpha=0.1 settles in a few seconds.
+      bool firstBatterySample = (battery_v_smoothed < 0.0f);
       float raw_battery_v = readBatteryVoltage();
-      if (battery_v_smoothed < 0.0f) {
+      if (firstBatterySample) {
         battery_v_smoothed = raw_battery_v; // first-ever reading: seed directly
       } else {
         battery_v_smoothed = battery_v_smoothed * 0.9f + raw_battery_v * 0.1f;
       }
       current_battery_v = battery_v_smoothed;
 
-      // Hysteresis on top of the smoothed voltage: even a well-averaged
-      // voltage can sit right on a table breakpoint and tick the
-      // percentage back and forth by 1-2%. Only adopt the new
+      // Hysteresis on top of the smoothed voltage: only adopt the new
       // percentage once it has drifted at least BATTERY_PCT_HYSTERESIS
-      // points away from what's currently shown -- small noise gets
-      // absorbed and battery_percent only moves on a real, sustained
-      // trend, not a single noisy sample landing just past a boundary.
+      // points away from what's currently shown. The very first sample is
+      // adopted immediately so the screen never starts at a fake 0%.
       int newBatteryPct = batteryPercentFromVoltage(current_battery_v);
       const int BATTERY_PCT_HYSTERESIS = 2;
-      if (abs(newBatteryPct - battery_percent) >= BATTERY_PCT_HYSTERESIS) {
+      if (firstBatterySample ||
+          abs(newBatteryPct - battery_percent) >= BATTERY_PCT_HYSTERESIS) {
         battery_percent = newBatteryPct;
       }
 
@@ -1554,16 +2265,13 @@ void core1TaskFunction(void *pvParameters) {
     }
 
     // Display Refresh: normally ~4 Hz (250ms) to stop BLE starvation,
-    // but temporarily bumped to ~20 Hz (ANIM_BURST_FPS_MS) for a short
-    // window after a measurement start/finish or a BLE state change,
-    // so those sub-second animations (the sting, the completion pop,
-    // the BLE flash) actually render enough frames to read as motion
-    // instead of a single jump cut. Bursts are short (<=650ms) and
-    // rare, so the BLE-starvation risk the original 4Hz choice guarded
-    // against is not reintroduced in steady state.
+    // temporarily bumped to ~20 Hz (ANIM_BURST_FPS_MS) during short
+    // measurement sting / celebration / BLE flash animations. Page switches
+    // set forceDisplayRedraw for instant response without any wipe delay.
     bool bursting = current_time < animBurstUntil;
     unsigned long displayIntervalMs = bursting ? ANIM_BURST_FPS_MS : 250;
-    if (current_time - last_display >= displayIntervalMs) {
+    if (forceDisplayRedraw || (current_time - last_display >= displayIntervalMs)) {
+      forceDisplayRedraw = false;
       last_display = current_time;
       display.clearDisplay();
 
@@ -1585,11 +2293,11 @@ void core1TaskFunction(void *pvParameters) {
         break;
       }
 
-      // Cross-page overlays — drawn after the page content so they sit
-      // on top regardless of which page is active. Both are pure
-      // display effects: neither touches sysState/powerSensors(), so
-      // an in-progress measurement is never interrupted.
+      // Cross-page overlays — drawn after the page content in dedicated
+      // non-overlapping zones (top-right battery icon; footer y=54..63).
       drawLowBatteryOverlay(current_time);
+      drawPageDots();
+      drawToastOverlay(current_time);
       drawBleStateChangeOverlay(current_time);
 
       display.display();
@@ -1604,10 +2312,11 @@ void core1TaskFunction(void *pvParameters) {
 //
 // The intro is themed on the physical enclosure: a plus-shaped
 // "Band-Aid" cross (see hardware/design render) with a heartbeat
-// mascot that blinks awake. It is a fixed, non-blocking-friendly
-// sequence of delay()-based frames — display + BLE + sensors haven't
-// started their RTOS tasks yet at this point, so blocking here costs
-// nothing at runtime. Total runtime: ~3.6 s.
+// mascot that blinks awake. It is a fixed sequence of delay()-based
+// frames — display + BLE + sensors haven't started their RTOS tasks yet
+// at this point, so blocking here costs nothing at runtime. The buzzer
+// cues are queued to the audio task, which already runs by now, so the
+// sound plays in sync with the frames. Total runtime: ~3.6 s.
 
 // Small helper: draws a checkmark glyph (two short strokes) — used by
 // the diagnostic checklist so passes feel like a "tick", not just text.
@@ -1625,126 +2334,80 @@ float easeOutCubic(float t) {
 }
 
 // Checked at each animation frame inside playBootAnimation(). Holding
-// either touch pad during boot clears the screen and returns immediately,
-// so field restarts don't have to sit through the full ~2.5-3s intro
-// every time. TOUCH_PIN_1/2 are already configured as INPUT before
-// playBootAnimation() is called from setup().
+// any button during boot clears the screen, silences the buzzer and
+// returns immediately, so field restarts don't have to sit through the
+// full intro every time. The pins are already INPUT_PULLUP by then.
 #define BOOT_SKIP_CHECK()                                                      \
   do {                                                                         \
     if (bootSkipRequested()) {                                                 \
+      sndStop();                                                               \
       display.clearDisplay();                                                  \
       display.display();                                                       \
       return;                                                                  \
     }                                                                          \
   } while (0)
 
-// Quick left-to-right wipe-to-black used BETWEEN major boot stages instead
-// of an abrupt clearDisplay() jump-cut — reads as an animated scene change
-// rather than a hard cut. Returns true if the user asked to skip the intro
-// mid-wipe; the caller must `return` immediately in that case, same as
-// BOOT_SKIP_CHECK() does everywhere else (this can't use that macro itself
-// since it needs to unwind out of playBootAnimation(), not just this helper).
-bool wipeTransition() {
-  for (int x = 0; x <= 128; x += 16) {
-    display.fillRect(0, 0, x, 64, SSD1306_BLACK);
-    display.display();
-    delay(6);
-    if (bootSkipRequested()) {
-      display.clearDisplay();
-      display.display();
-      return true;
-    }
-  }
-  display.clearDisplay();
-  return false;
-}
-
 void playBootAnimation() {
   display.clearDisplay();
   display.setTextColor(SSD1306_WHITE);
 
-  // --- 0. Big branded title, revealed with a left-to-right wipe ---
-  // Two size-2 lines ("SWASTHYA" / "SETU AI") so the name reads large
-  // and centered. The text is drawn once, then a black mask sweeps
-  // away from the left edge to uncover it — a clean "type-on" reveal
-  // rather than a hard cut to full text.
+  // --- 0. Branded title reveal, synchronized with startup music ---
+  // Music starts right as the FIRST visible text frame hits the OLED (f == 1),
+  // never before, and visual frames are paced for 100 kHz I2C (~95 ms/flush)
+  // so the ~4.0 s visual flow and ~4.0 s melody run continuously together.
   display.setTextSize(2);
-  int line1X = 16, line1Y = 14; // "SWASTHYA" — 8 chars * 12px = 96px
-  int line2X = 22, line2Y = 36; // "SETU AI"  — 7 chars * 12px = 84px
-  display.setCursor(line1X, line1Y);
-  display.print("SWASTHYA");
-  display.setCursor(line2X, line2Y);
-  display.print("SETU AI");
+  int line1X = 16, line1Y = 8;  // "SWASTHYA" — 8 chars * 12px = 96px
+  int line2X = 22, line2Y = 26; // "SETU AI"  — 7 chars * 12px = 84px
 
-  const int REVEAL_FRAMES = 16;
-  for (int f = 0; f <= REVEAL_FRAMES; f++) {
+  const int REVEAL_FRAMES = 7;
+  for (int f = 1; f <= REVEAL_FRAMES; f++) {
     float t = f / (float)REVEAL_FRAMES;
-    int revealX = (int)(easeOutCubic(t) * 128); // wipe edge moves left -> right
-    // Mask must cover the FULL two-line text block (y=14..52, i.e. 38px
-    // tall) with a little margin. The old 32px-tall mask (y=10..42)
-    // stopped short of y=52, so the bottom few rows of "SETU AI" were
-    // visible immediately, un-wiped, before the reveal reached them —
-    // this is what showed up as jumbled/overlapping text in the field.
-    display.fillRect(revealX, 10, 128 - revealX, 46,
-                     SSD1306_BLACK); // mask what's not yet "typed"
+    int revealX = (int)(easeOutCubic(t) * 128);
+    display.clearDisplay();
+    display.setCursor(line1X, line1Y);
+    display.print("SWASTHYA");
+    display.setCursor(line2X, line2Y);
+    display.print("SETU AI");
+    display.fillRect(revealX, 6, 128 - revealX, 36, SSD1306_BLACK);
     display.display();
-    delay(13);
+    if (f == 1) {
+      // Start melody the instant the first text appears on the OLED
+      sndPlay(SND_STARTUP_SONG);
+    }
+    delay(6);
     BOOT_SKIP_CHECK();
   }
-  delay(90);
-  BOOT_SKIP_CHECK();
 
-  // --- little flourish: a small heart blips awake under the title ---
-  // Moved up to y=46 (was y=50): the bitmap is 16px tall, so at y=50 its
-  // bottom 2 rows fell past the 64px screen edge and were silently
-  // clipped — the visible symptom was a heart that looked "cut off".
-  // The clear rect height is now 16 (was 14) to match the bitmap height
-  // exactly, so no leftover pixel strip survives between blinks.
-  for (int i = 0; i < 3; i++) {
-    display.fillRect(56, 46, 16, 16, SSD1306_BLACK);
-    display.drawBitmap(56, 46, bmp_heart_16, 16, 16, SSD1306_WHITE);
+  // Heart blips awake cleanly below "SETU AI" (y=45..60), no competing tick sounds
+  for (int i = 0; i < 2; i++) {
+    display.fillRect(56, 45, 16, 16, SSD1306_BLACK);
+    display.drawBitmap(56, 45, bmp_heart_16, 16, 16, SSD1306_WHITE);
     display.display();
-    delay(90);
+    delay(45);
     BOOT_SKIP_CHECK();
-    display.fillRect(56, 46, 16, 16, SSD1306_BLACK);
+    display.fillRect(56, 45, 16, 16, SSD1306_BLACK);
     display.display();
-    delay(60);
+    delay(35);
     BOOT_SKIP_CHECK();
   }
-  display.drawBitmap(56, 46, bmp_heart_16, 16, 16, SSD1306_WHITE);
+  display.drawBitmap(56, 45, bmp_heart_16, 16, 16, SSD1306_WHITE);
   display.display();
-  delay(160);
+  delay(80);
   BOOT_SKIP_CHECK();
   display.invertDisplay(true);
   delay(35);
   BOOT_SKIP_CHECK();
   display.invertDisplay(false);
-  delay(75);
+  delay(45);
   BOOT_SKIP_CHECK();
 
-  // --- 2. Plus-shaped "Band-Aid" cross draws itself, arm by arm ---
-  // Mirrors the physical 4-arm enclosure: ECG / Band-Aid (PPG+Temp) /
-  // touch pads / battery-BLE arm, meeting at the OLED in the center.
-  // Arms ease outward (fast start, gentle stop) instead of a constant
-  // linear crawl, which is what actually reads as "smooth" on a panel
-  // this small.
-  // Wipe-to-black transition (instead of a bare clearDisplay()) so the
-  // scene change reads as an animated cut, not an abrupt jump.
-  if (wipeTransition())
-    return;
-  int cx = 64, cy = 30, arm = 4, armLen = 20;
-  display.fillCircle(cx, cy, 2, SSD1306_WHITE);
-  for (int f = 1; f <= 10; f++) {
-    float t = f / 10.0f;
-    int a = 1 + (int)(easeOutCubic(t) * (arm - 1));
-    display.fillRect(cx - a, cy - a, a * 2, a * 2, SSD1306_WHITE);
-    display.display();
-    delay(10);
-    BOOT_SKIP_CHECK();
-  }
-  const int FRAMES = 14;
-  for (int f = 1; f <= FRAMES; f++) {
-    float t = f / (float)FRAMES;
+  // --- 1. Plus-shaped "Band-Aid" cross draws itself, arm by arm ---
+  display.clearDisplay();
+  int cx = 64, cy = 30, arm = 4, armLen = 18;
+  display.fillRect(cx - arm, cy - arm, arm * 2, arm * 2, SSD1306_WHITE);
+  const int CROSS_FRAMES = 6;
+  for (int f = 1; f <= CROSS_FRAMES; f++) {
+    float t = f / (float)CROSS_FRAMES;
     int step = (int)(easeOutCubic(t) * armLen);
     display.drawRect(cx - arm, cy - arm - step, arm * 2, step,
                      SSD1306_WHITE);                                    // up
@@ -1753,91 +2416,91 @@ void playBootAnimation() {
     display.drawRect(cx - arm - step, cy - arm, step, arm * 2,
                      SSD1306_WHITE); // left
     display.display();
-    delay(13);
+    delay(6);
     BOOT_SKIP_CHECK();
   }
   display.setTextSize(1);
-  display.setCursor(14, 54);
+  display.setCursor(19, 55);
   display.print("SWASTHYASETU AI");
-  display.display();
-  delay(90);
-  BOOT_SKIP_CHECK();
-  // pop flash to punctuate the logo landing
-  display.invertDisplay(true);
-  delay(55);
-  BOOT_SKIP_CHECK();
-  display.invertDisplay(false);
-  delay(200);
-  BOOT_SKIP_CHECK();
-
-  // --- 3. Tagline card eases in from the right, settling with a soft stop ---
-  const int SLIDE_FRAMES = 16;
-  for (int f = 0; f <= SLIDE_FRAMES; f++) {
-    float t = f / (float)SLIDE_FRAMES;
-    int offset = 80 - (int)(easeOutCubic(t) * 80);
-    display.clearDisplay();
-    display.drawRoundRect(4 + offset, 6, 120, 52, 6, SSD1306_WHITE);
-    if (t > 0.45f) {
-      int textFade = offset / 2;
-      display.setCursor(16 + textFade, 14);
-      display.print("Record vitals.");
-      display.setCursor(16 + textFade, 26);
-      display.print("Get triage.");
-      display.setCursor(16 + textFade, 38);
-      display.print("No internet needed.");
-    }
-    display.display();
-    delay(14);
-    BOOT_SKIP_CHECK();
-  }
-  delay(300);
-  BOOT_SKIP_CHECK();
-
-  // --- 4. Diagnostic hardware check with animated tick marks + bar ---
-  // Wipe transition here too, for the same "scene change" polish.
-  if (wipeTransition())
-    return;
-  display.drawRect(0, 0, 128, 64, SSD1306_WHITE);
-  display.setTextSize(1);
-  display.setCursor(10, 6);
-  display.println("AI HARDWARE DIAG");
-  display.drawLine(8, 16, 120, 16, SSD1306_WHITE);
   display.display();
   delay(70);
   BOOT_SKIP_CHECK();
-
-  display.setCursor(10, 24);
-  display.print(mlxFound ? "MLX90614 TEMP" : "[WARN] MLX MISSING");
-  if (mlxFound)
-    drawBootCheck(100, 24);
-  display.display();
-  delay(110);
+  display.invertDisplay(true);
+  delay(40);
+  BOOT_SKIP_CHECK();
+  display.invertDisplay(false);
+  delay(80);
   BOOT_SKIP_CHECK();
 
-  display.setCursor(10, 36);
-  display.print(maxFound ? "MAX30102 PPG" : "[WARN] MAX MISSING");
-  if (maxFound)
-    drawBootCheck(100, 36);
-  display.display();
-  delay(110);
-  BOOT_SKIP_CHECK();
-
-  display.setCursor(10, 48);
-  display.print("AD8232 ECG");
-  drawBootCheck(100, 48);
-  display.display();
-  delay(110);
-  BOOT_SKIP_CHECK();
-
-  // final loading bar sweep, finer steps for a smoother fill
-  display.drawRect(10, 58, 108, 4, SSD1306_WHITE);
-  for (int w = 0; w <= 106; w += 3) {
-    display.fillRect(11, 59, w, 2, SSD1306_WHITE);
+  // --- 2. Tagline card eases in smoothly ---
+  const int SLIDE_FRAMES = 5;
+  for (int f = 1; f <= SLIDE_FRAMES; f++) {
+    float t = f / (float)SLIDE_FRAMES;
+    int offset = 64 - (int)(easeOutCubic(t) * 64);
+    display.clearDisplay();
+    display.drawRoundRect(4 + offset, 6, 120, 52, 6, SSD1306_WHITE);
+    if (t > 0.35f) {
+      int textFade = offset / 2;
+      display.setCursor(14 + textFade, 14);
+      display.print("Record vitals.");
+      display.setCursor(14 + textFade, 26);
+      display.print("Get triage.");
+      display.setCursor(14 + textFade, 38);
+      display.print("No internet needed.");
+    }
     display.display();
-    delay(5);
+    delay(8);
     BOOT_SKIP_CHECK();
   }
-  delay(140);
+  delay(320);
+  BOOT_SKIP_CHECK();
+
+  // --- 3. Diagnostic hardware check with ticks + smooth bar ---
+  display.clearDisplay();
+  display.drawRect(0, 0, 128, 64, SSD1306_WHITE);
+  display.setTextSize(1);
+  display.setCursor(10, 6);
+  display.print("AI HARDWARE DIAG");
+  display.drawLine(8, 16, 120, 16, SSD1306_WHITE);
+  display.display();
+  delay(40);
+  BOOT_SKIP_CHECK();
+
+  display.setCursor(10, 22);
+  display.print(mlxFound ? "MLX90614 TEMP" : "[WARN] MLX MISSING");
+  if (mlxFound)
+    drawBootCheck(106, 22);
+  display.display();
+  delay(55);
+  BOOT_SKIP_CHECK();
+
+  display.setCursor(10, 33);
+  display.print(maxFound ? "MAX30102 PPG" : "[WARN] MAX MISSING");
+  if (maxFound)
+    drawBootCheck(106, 33);
+  display.display();
+  delay(55);
+  BOOT_SKIP_CHECK();
+
+  display.setCursor(10, 44);
+  display.print("AD8232 ECG");
+  drawBootCheck(106, 44);
+  display.display();
+  delay(55);
+  BOOT_SKIP_CHECK();
+
+  display.drawRect(10, 55, 108, 4, SSD1306_WHITE);
+  for (int w = 18; w <= 106; w += 18) {
+    if (w > 106)
+      w = 106;
+    display.fillRect(11, 56, w, 2, SSD1306_WHITE);
+    display.display();
+    delay(10);
+    BOOT_SKIP_CHECK();
+  }
+  display.fillRect(11, 56, 106, 2, SSD1306_WHITE);
+  display.display();
+  delay(120);
   BOOT_SKIP_CHECK();
 }
 
@@ -1865,18 +2528,36 @@ void setup() {
                            &adcChars);
 #endif
   pinMode(LED_PIN, OUTPUT);
-  // "Powered on" confirmation: three quick blinks fire immediately, before
-  // any sensor/display/BLE init runs, so there's a visible sign of life
-  // the instant the device is switched on — even if the OLED or BLE
-  // stack later fails to come up.
+
+  // Push buttons: one leg to the GPIO, the other to GND. Internal pull-up,
+  // so a press reads LOW. (GPIO12: do NOT add an external pull-up.)
+  pinMode(BTN_START_PIN, INPUT_PULLUP);
+  pinMode(BTN_NEXT_PIN, INPUT_PULLUP);
+  pinMode(BTN_BACK_PIN, INPUT_PULLUP);
+
+  // Saved settings (sound ON/OFF survives power cycles)
+  prefs.begin("ssai", false);
+  soundMuted = prefs.getBool("mute", false);
+
+  // Buzzer + audio/button task. Started first so boot cues and button polling
+  // work cleanly during setup() without blocking DSP/BLE later.
+  btnEventQueue = xQueueCreate(8, sizeof(uint8_t));
+  sndQueue = xQueueCreate(8, sizeof(SndReq));
+  buzzerBegin();
+  xTaskCreatePinnedToCore(audioInputTaskFunction, "Audio_Btn", 4096, NULL, 2,
+                          &AudioTask, 1);
+
+  // Quick optical power-on LED confirmation (keep buzzer silent until OLED
+  // intro text begins so sound and visuals start together).
+#ifndef DEMO_BOOT
+  sndPlay(SND_POWER_ON);
+#endif
   for (int i = 0; i < 3; i++) {
     digitalWrite(LED_PIN, HIGH);
-    delay(80);
+    delay(45);
     digitalWrite(LED_PIN, LOW);
-    delay(80);
+    delay(45);
   }
-  pinMode(TOUCH_PIN_1, INPUT);
-  pinMode(TOUCH_PIN_2, INPUT);
 
   Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
   Wire.setClock(100000);
@@ -1907,6 +2588,9 @@ void setup() {
                 maxFound ? "FOUND" : "ABSENT",
                 bmeFound ? "FOUND" : "ABSENT",
                 mpuFound ? "FOUND" : "ABSENT");
+  Serial.printf("[UI] BTN1(START)=GPIO%d BTN2(NEXT)=GPIO%d BTN3(BACK)=GPIO%d | BUZZER=GPIO%d (%s) | sound=%s\n",
+                BTN_START_PIN, BTN_NEXT_PIN, BTN_BACK_PIN, BUZZER_PIN,
+                BUZZER_ACTIVE ? "active" : "passive", soundMuted ? "MUTED" : "ON");
   // 100 sps / averaging 4 -> 25 sps effective over interfaces bundled
   // to work with the Maxim reference algorithm (4 s windows x 25 sps).
   // 0x3C (60, ~12mA) provides optimal tissue penetration and high SNR without
@@ -1920,12 +2604,21 @@ void setup() {
   }
   ecgConditioningInit();
 
+  bool introPlayed = false;
   if (display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDR)) {
+    display.setRotation(OLED_ROTATION); // OLED is mounted upside-down: rotate 180 deg
     display.setTextColor(SSD1306_WHITE);
+    display.setTextWrap(false); // prevent long strings from wrapping into bottom footer
+    // Maximize OLED panel brightness & contrast for crisp clinical readability
+    display.ssd1306_command(SSD1306_SETCONTRAST);
+    display.ssd1306_command(0xFF);
 #ifdef DEMO_BOOT
-    playBootAnimation(); // ~2.4 s branded intro — mascot + cross + diag
+    playBootAnimation(); // ~4.0 s branded intro synced with startup melody
+    introPlayed = true;
 #endif
   }
+  if (!introPlayed)
+    sndPlay(SND_READY); // no animation (no OLED / DEMO_BOOT off): still say "ready"
 
 #ifdef CONFIG_BT_BLE_50_FEATURES_SUPPORTED
   // Prefer 2M PHY once connected — halves radio airtime for the 250 Hz
@@ -1945,17 +2638,12 @@ void setup() {
       247); // large MTU: more samples per notify, fewer transactions
 
   // NOTE: bonding/encryption enforcement below is DISABLED for now.
-  // This block never actually compiled in earlier versions of this file
-  // (it referenced a GATT permission constant that doesn't exist), so it
-  // never ran on real hardware. Once the typo was fixed so it would
-  // compile, it started actually enforcing full BLE Secure-Connections
-  // bonding before accepting ANY write to the control characteristic --
-  // which is the exact characteristic a phone app writes to start
-  // SpO2/ECG/Temp. A normal app that never initiates BLE pairing has
-  // those writes silently rejected (and the link can even become
-  // unstable), which looks exactly like "can't connect / can't measure".
-  // Re-enable this only once the companion app is confirmed to handle
-  // the OS-level BLE pairing/bonding prompt.
+  // Full BLE Secure-Connections bonding before accepting ANY write to the
+  // control characteristic makes a normal app (one that never initiates BLE
+  // pairing) have its start-SpO2/ECG/Temp writes silently rejected, which
+  // looks exactly like "can't connect / can't measure". Re-enable this only
+  // once the companion app is confirmed to handle the OS-level BLE
+  // pairing/bonding prompt.
   // BLESecurity *pSecurity = new BLESecurity();
   // pSecurity->setAuthenticationMode(ESP_LE_AUTH_REQ_SC_BOND);
   // pSecurity->setCapability(ESP_IO_CAP_NONE);

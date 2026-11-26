@@ -59,6 +59,7 @@ x86/
 .pioenvs/
 .piolibdeps/
 .clang-format
+*.ino.cpp
 
 # Binaries & Executables (Releases & APKs)
 *.apk
@@ -121,6 +122,11 @@ video/
 *.ppt
 *.avi
 *.mov
+*.wav
+presentation_visuals/
+scratch/
+coverage/
+archive/
 test_preview.pdf
 test.csv
 9b527232629d27a9f0e3fe31f321cf7f.jpg

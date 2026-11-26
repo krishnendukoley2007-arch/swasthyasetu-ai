@@ -63,8 +63,8 @@ The codebase runs on an automated test suite containing over 440 tests. Every co
 *   **Invariant:** When user location consent is off, the map widget must explicitly display a "Location is OFF" message instead of rendering empty terrain. It is unacceptable to let the user assume there is no regional health data.
 
 ### 3.3 BLE Frame Integrity
-*   **Invariant:** The custom binary protocol frame size between the ESP32 firmware and the Dart parser must remain exactly **20 bytes** (`static_assert(sizeof(telemetry_frame_t) == 20)`).
-*   **Practice:** Any changes to packet structure or custom BLE characteristics must be verified in both `ble_protocol_test.dart` and `test_dsp.cpp` (firmware test).
+*   **Invariant:** The custom binary protocol frame size between the ESP32 firmware and the Dart parser must remain exactly **20 bytes** (v1 wire contract).
+*   **Practice:** Any changes to packet structure or custom BLE characteristics must be verified in `test/ble_test.dart`, `firmware/SSAI_SENSE_final/SSAI_SENSE_final.ino`, and `test_dsp.cpp` (`pio test -e native`).
 
 ---
 

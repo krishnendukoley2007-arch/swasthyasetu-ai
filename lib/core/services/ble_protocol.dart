@@ -100,6 +100,13 @@ class BleProtocol {
     final spo2Stabilized = flags & 0x10 != 0;
     final ppgLowSignal = flags & 0x20 != 0;
     final sysState = bytes[15];
+    // Rev-B/v3 firmware packs `sysState` into byte 15 and leaves cuffless BP
+    // bytes (10..13) as 0 when unmeasured; avoid promoting `sysState` (1/2)
+    // into a false 'MEDIUM'/'HIGH' BP confidence when no BP values exist.
+    final hasBpPayload = ptt > 0 || systolic > 0 || diastolic > 0;
+    final bpConfidence = hasBpPayload
+        ? bpConfidenceLabel(confidence)
+        : 'EXPERIMENTAL';
 
     final plausible =
         heartRate >= minHeartRate &&
@@ -124,7 +131,7 @@ class BleProtocol {
         pttMs: ptt,
         estimatedSystolic: systolic,
         estimatedDiastolic: diastolic,
-        bpConfidence: bpConfidenceLabel(confidence),
+        bpConfidence: bpConfidence,
         batteryPercent: battery.clamp(0, 100),
         // Never set from a real frame. The flag exists so a demo reading can
         // never be mistaken for a measurement, and this path is the measurement.

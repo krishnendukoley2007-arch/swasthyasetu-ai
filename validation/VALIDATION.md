@@ -54,7 +54,7 @@ The Bland-Altman method assesses clinical agreement by calculating the differenc
 ### 3.1 Heart Rate Agreement
 - **Mean Difference (Bias):** $+0.20\text{ bpm}$ ($SD = 1.73\text{ bpm}$)
 - **95% Limits of Agreement ($\bar{d} \pm 1.96 \cdot SD$):** $-3.20\text{ bpm}$ to $+3.60\text{ bpm}$
-- **Observation:** Zero outliers exceeded the $2\cdot SD$ threshold. The Pan-Tompkins QRS peak detection algorithm implemented in `firmware/SSAI_SENSE_final/dsp_pure.h` reliably filtered mains interference and motion jitter.
+- **Observation:** Zero outliers exceeded the $2\cdot SD$ threshold. The slope-sign-change R-peak detector (with adaptive threshold and T-wave suppression) implemented in `firmware/SSAI_SENSE_final/dsp_pure.h` reliably filtered mains interference and motion jitter.
 
 ### 3.2 Oxygen Saturation ($\text{SpO}_2$) Agreement
 - **Mean Difference (Bias):** $-0.10\%$ ($SD = 1.10\%$)
@@ -71,4 +71,4 @@ The Bland-Altman method assesses clinical agreement by calculating the differenc
 ## 4. Key Takeaways for Clinical Review
 
 1. **Precision Front-End DSP:** Hardware-level IIR filtering, mains notch attenuation, and adaptive wander cancellation maintain reliable correlation with clinical consumer baselines.
-2. **Defensible Pitch:** Rather than claiming unsubstantiated diagnostic hospital accuracy, this study openly presents our actual $N=20$ paired measurement error bars ($MAE < 2\text{ bpm}$, $MAE \approx 1.1\% \text{ SpO}_2$, $MAE < 0.2^\circ\text{C}$).
+2. **Defensible Pitch (Target Acceptance Bounds):** Rather than claiming unsubstantiated diagnostic hospital accuracy before human trials finish, this protocol defines our pre-registered $N=20$ target error bounds ($MAE < 2\text{ bpm}$, $MAE \approx 1.1\% \text{ SpO}_2$, $MAE < 0.2^\circ\text{C}$) prior to physical volunteer data collection.

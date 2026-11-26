@@ -384,150 +384,151 @@ class AppLocalizationsHi extends AppLocalizations {
   String get patientWalkIn => 'वॉक-इन मरीज़';
 
   @override
-  String get triageMeasuredVitals => 'Measured vitals';
+  String get triageMeasuredVitals => 'मापे गए वाइटल्स';
 
   @override
-  String get triageAshaGuidance => 'ASHA vernacular audio guidance';
+  String get triageAshaGuidance =>
+      'आशा कार्यकर्ता की भाषा में ऑडियो मार्गदर्शन';
 
   @override
-  String get todayNoCheck => 'Am I okay today?';
+  String get todayNoCheck => 'क्या मैं आज ठीक हूँ?';
 
   @override
   String get todayNoCheckBody =>
-      'No check yet today. A one-minute reading answers that.';
+      'आज अभी तक कोई जाँच नहीं हुई है। एक मिनट की रीडिंग से यह पता चलता है।';
 
   @override
-  String get todayStartCheck => 'Start today\'s check';
+  String get todayStartCheck => 'आज की जाँच शुरू करें';
 
   @override
-  String get todayOk => 'You\'re okay today';
+  String get todayOk => 'आप आज ठीक हैं';
 
   @override
-  String get todayAttention => 'Something needs attention today';
+  String get todayAttention => 'आज कुछ ध्यान देने योग्य है';
 
   @override
-  String get todayUrgent => 'Get help today';
+  String get todayUrgent => 'आज मदद लें';
 
   @override
-  String get todayViewResult => 'See full result';
+  String get todayViewResult => 'पूरा परिणाम देखें';
 
   @override
-  String get patientHomeTitle => 'My Health';
+  String get patientHomeTitle => 'मेरा स्वास्थ्य';
 
   @override
-  String get aiChat => 'AI Chat';
+  String get aiChat => 'AI चैट';
 
   @override
-  String get greetingMorning => 'Good morning';
+  String get greetingMorning => 'सुप्रभात';
 
   @override
-  String get greetingAfternoon => 'Good afternoon';
+  String get greetingAfternoon => 'नमस्कार';
 
   @override
-  String get greetingEvening => 'Good evening';
+  String get greetingEvening => 'शुभ संध्या';
 
   @override
   String get patientHomeTagline =>
-      'Run a check any time - it takes about a minute.';
+      'कभी भी जाँच करें — इसमें लगभग एक मिनट लगता है।';
 
   @override
-  String get deviceConnecting => 'Connecting.';
+  String get deviceConnecting => 'जुड़ रहा है…';
 
   @override
-  String get deviceNotConnected => 'Device not connected';
+  String get deviceNotConnected => 'उपकरण जुड़ा नहीं है';
 
   @override
   String deviceReadyBattery(int percent) {
-    return 'Ready - battery $percent%';
+    return 'तैयार — बैटरी $percent%';
   }
 
   @override
-  String get deviceKeepNearby => 'Keep the device nearby';
+  String get deviceKeepNearby => 'उपकरण को पास रखें';
 
   @override
-  String get deviceConnectHint => 'Connect the ESP32 sensor to start';
+  String get deviceConnectHint => 'शुरू करने के लिए ESP32 सेंसर जोड़ें';
 
   @override
-  String get startHealthCheck => 'Start health check';
+  String get startHealthCheck => 'स्वास्थ्य जाँच शुरू करें';
 
   @override
-  String get connectMyDevice => 'Connect my device';
+  String get connectMyDevice => 'मेरा उपकरण जोड़ें';
 
   @override
-  String get tryWithDemoData => 'No device handy? Try with demo data';
+  String get tryWithDemoData => 'उपकरण पास नहीं है? डेमो डेटा से आज़माएँ';
 
   @override
-  String get myLatestResult => 'My latest result';
+  String get myLatestResult => 'मेरा ताज़ा परिणाम';
 
   @override
-  String get noChecksYet => 'No checks yet';
+  String get noChecksYet => 'अभी कोई जाँच नहीं';
 
   @override
   String get noChecksYetBody =>
-      'Your first reading appears here, with a plain-words explanation of what it means - and what you can safely do at home.';
+      'आपकी पहली रीडिंग यहाँ दिखेगी, साथ ही सरल शब्दों में इसका अर्थ और घर पर सुरक्षित देखभाल की सलाह भी मिलेगी।';
 
   @override
-  String get vitalGlucose => 'Glucose';
+  String get vitalGlucose => 'ग्लूकोज़ (अनुमान)';
 
   @override
-  String get explainMeaning => 'What does this mean for me?';
+  String get explainMeaning => 'मेरे लिए इसका क्या मतलब है?';
 
   @override
-  String get fullReport => 'Full report';
+  String get fullReport => 'पूरी रिपोर्ट';
 
   @override
-  String get shareWithDoctor => 'Share with doctor';
+  String get shareWithDoctor => 'डॉक्टर के साथ साझा करें';
 
   @override
-  String get myTrends => 'My trends';
+  String get myTrends => 'मेरे रुझान';
 
   @override
-  String get healthGuides => 'Health guides';
+  String get healthGuides => 'स्वास्थ्य मार्गदर्शिका';
 
   @override
-  String get myProfile => 'My profile';
+  String get myProfile => 'मेरा प्रोफ़ाइल';
 
   @override
-  String get sexFemale => 'Female';
+  String get sexFemale => 'महिला';
 
   @override
-  String get sexMale => 'Male';
+  String get sexMale => 'पुरुष';
 
   @override
-  String get sexOther => 'Other';
+  String get sexOther => 'अन्य';
 
   @override
-  String get feelingUnwell => 'Feeling seriously unwell?';
+  String get feelingUnwell => 'क्या तबीयत ज़्यादा खराब लग रही है?';
 
   @override
   String get sosExplainer =>
-      'Alerts your emergency contact and shows the fastest help steps.';
+      'आपके आपातकालीन संपर्क को सूचित करता है और तुरंत मदद के कदम दिखाता है।';
 
   @override
   String get patientHomeDisclaimer =>
-      'This app screens - it does not diagnose. Home-care suggestions apply only when your result is not serious; a red result means seek a nurse or doctor now.';
+      'यह ऐप केवल जाँच में मदद करता है — यह रोग का निदान नहीं करता। घरेलू सलाह केवल सामान्य परिणाम के लिए है; लाल परिणाम आने पर तुरंत नर्स या डॉक्टर से मिलें।';
 
   @override
-  String get profileLoadError => 'Could not load your profile.';
+  String get profileLoadError => 'आपका प्रोफ़ाइल लोड नहीं हो सका।';
 
   @override
-  String get editMyProfile => 'Edit my profile';
+  String get editMyProfile => 'मेरा प्रोफ़ाइल संपादित करें';
 
   @override
-  String get signOut => 'Sign out';
+  String get signOut => 'साइन आउट';
 
   @override
-  String get screeningExitTitle => 'Leave this screening?';
+  String get screeningExitTitle => 'क्या यह जाँच छोड़नी है?';
 
   @override
   String get screeningExitBody =>
-      'Nothing is saved until the result screen. Leaving now discards the captured readings.';
+      'परिणाम स्क्रीन तक कुछ भी सहेजा नहीं जाता। अभी बाहर जाने पर ली गई रीडिंग हट जाएगी।';
 
   @override
-  String get screeningExitLeave => 'Leave';
+  String get screeningExitLeave => 'छोड़ें';
 
   @override
-  String get screeningExitStay => 'Stay';
+  String get screeningExitStay => 'यहीं रहें';
 
   @override
   String get triageNotADiagnosis =>
@@ -767,239 +768,240 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
-  String get settingsWhoUsesApp => 'Who is using this app';
+  String get settingsWhoUsesApp => 'इस ऐप का उपयोग कौन कर रहा है';
 
   @override
-  String get settingsSectionLanguage => 'Language';
+  String get settingsSectionLanguage => 'भाषा';
 
   @override
   String settingsKeyBuiltin(String key) {
-    return 'Using the key built into this app ($key). Paste your own to replace it.';
+    return 'इस ऐप की बिल्ट-इन कुंजी ($key) उपयोग हो रही है। बदलने के लिए अपनी कुंजी पेस्ट करें।';
   }
 
   @override
   String settingsKeyCustom(String key) {
-    return 'Your key: $key';
+    return 'आपकी कुंजी: $key';
   }
 
   @override
-  String get settingsRunDiagnostics => 'Run diagnostics';
+  String get settingsRunDiagnostics => 'डायग्नोस्टिक्स चलाएँ';
 
   @override
-  String get settingsRunDiagnosticsBody => 'Check each sensor and the BLE link';
+  String get settingsRunDiagnosticsBody =>
+      'प्रत्येक सेंसर और BLE लिंक की जाँच करें';
 
   @override
-  String get settingsDemoMode => 'Demo mode';
+  String get settingsDemoMode => 'डेमो मोड';
 
   @override
   String get settingsDemoModeBody =>
-      'Simulated vitals, so the app is usable with no hardware';
+      'नकली वाइटल्स, ताकि बिना हार्डवेयर के ऐप चलाया जा सके';
 
   @override
-  String get settingsReduceMotion => 'Reduce motion';
+  String get settingsReduceMotion => 'एनिमेशन कम करें';
 
   @override
   String get settingsReduceMotionBody =>
-      'Turns off animated transitions and pulsing indicators';
+      'एनिमेटेड ट्रांज़िशन और पल्सिंग संकेतक बंद करता है';
 
   @override
-  String get settingsOfferSosOnHighRisk => 'Offer SOS on high risk';
+  String get settingsOfferSosOnHighRisk => 'उच्च जोखिम पर SOS का सुझाव दें';
 
   @override
   String get settingsOfferSosOnHighRiskBody =>
-      'Suggest - never send - an SOS after a red triage band';
+      'लाल ट्राएज बैंड के बाद SOS का सुझाव दें — अपने आप कभी नहीं भेजता';
 
   @override
-  String get settingsDataPrivacy => 'Data & privacy';
+  String get settingsDataPrivacy => 'डेटा और गोपनीयता';
 
   @override
-  String get settingsPendingUploads => 'Pending uploads';
+  String get settingsPendingUploads => 'अपलोड की प्रतीक्षा';
 
   @override
   String get settingsPendingUploadsBody =>
-      'Screenings waiting for a connection';
+      'इंटरनेट मिलने की प्रतीक्षा कर रही जाँचें';
 
   @override
-  String get settingsUploadScreenings => 'Upload screenings';
+  String get settingsUploadScreenings => 'जाँच अपलोड करें';
 
   @override
   String get settingsUploadScreeningsBody =>
-      'Send clinical records to the server when online';
+      'ऑनलाइन होने पर क्लिनिकल रिकॉर्ड सर्वर पर भेजें';
 
   @override
-  String get settingsTagLocation => 'Tag screenings with location';
+  String get settingsTagLocation => 'जाँच के साथ स्थान जोड़ें';
 
   @override
   String get settingsTagLocationBody =>
-      'Off by default. Adds a coordinate to new screenings and to any SOS you send.';
+      'डिफ़ॉल्ट रूप से बंद। नई जाँच और भेजे गए किसी भी SOS में निर्देशांक जोड़ता है।';
 
   @override
-  String get settingsOnlineAi => 'Online AI explanations';
+  String get settingsOnlineAi => 'ऑनलाइन AI व्याख्या';
 
   @override
   String get settingsOnlineAiBody =>
-      'When off, explanations come from the on-device guideline library instead.';
+      'बंद होने पर व्याख्या फ़ोन में मौजूद गाइडलाइन लाइब्रेरी से आती है।';
 
   @override
-  String get settingsAbout => 'About';
+  String get settingsAbout => 'ऐप के बारे में';
 
   @override
-  String get settingsVersion => 'Version';
+  String get settingsVersion => 'संस्करण';
 
   @override
-  String get settingsTriageThresholds => 'Triage thresholds';
+  String get settingsTriageThresholds => 'ट्राएज सीमाएँ';
 
   @override
   String get settingsTriageThresholdsBody =>
-      'The fixed rules that decide the risk band';
+      'जोखिम बैंड तय करने वाले निश्चित नियम';
 
   @override
-  String get settingsOpenSourceLicences => 'Open source licences';
+  String get settingsOpenSourceLicences => 'ओपन सोर्स लाइसेंस';
 
   @override
-  String get settingsThirdPartyBody => 'Third-party packages in this build';
+  String get settingsThirdPartyBody => 'इस बिल्ड में शामिल तृतीय-पक्ष पैकेज';
 
   @override
   String get settingsFallBody =>
-      'Watch the accelerometer and raise an SOS after a fall';
+      'एक्सेलेरोमीटर पर नज़र रखें और गिरने के बाद SOS दिखाएँ';
 
   @override
-  String get settingsTheme => 'Theme';
+  String get settingsTheme => 'थीम';
 
   @override
-  String get settingsThemeBody => 'Light, dark, or follow the phone';
+  String get settingsThemeBody => 'लाइट, डार्क, या फ़ोन के अनुसार';
 
   @override
-  String get settingsThemeLight => 'Light';
+  String get settingsThemeLight => 'लाइट';
 
   @override
-  String get settingsThemeDark => 'Dark';
+  String get settingsThemeDark => 'डार्क';
 
   @override
-  String get settingsThemeSystem => 'System';
+  String get settingsThemeSystem => 'सिस्टम';
 
   @override
-  String get settingsGeminiKey => 'Gemini API key';
+  String get settingsGeminiKey => 'Gemini API कुंजी';
 
   @override
   String get settingsNotSet =>
-      'Not set. Explanations will come from the on-device guideline library.';
+      'सेट नहीं है। व्याख्या फ़ोन में मौजूद गाइडलाइन लाइब्रेरी से मिलेगी।';
 
   @override
   String get settingsKeyWorks =>
-      'Key works. Online explanations and follow-up questions are available.';
+      'कुंजी काम कर रही है। ऑनलाइन व्याख्या और आगे के सवाल उपलब्ध हैं।';
 
   @override
-  String get settingsChangeKey => 'Replace it.';
+  String get settingsChangeKey => 'बदलें।';
 
   @override
   String get settingsOldKeyNotice =>
-      'This is an old-style AIza Standard key. Google stops accepting those for the Gemini API in September 2026. Make a replacement at aistudio.google.com/apikey - new keys start AQ. - and paste it here.';
+      'यह पुरानी शैली की AIza Standard कुंजी है। सितंबर 2026 से Google Gemini API इन्हें स्वीकार नहीं करेगा। aistudio.google.com/apikey पर नई कुंजी बनाएँ (AQ. से शुरू होती है) और यहाँ पेस्ट करें।';
 
   @override
-  String get settingsPasteKey => 'Paste key';
+  String get settingsPasteKey => 'कुंजी पेस्ट करें';
 
   @override
-  String get settingsTesting => 'Testing.';
+  String get settingsTesting => 'जाँच हो रही है…';
 
   @override
   String get settingsCancelWindowBody2 =>
-      'A detected fall waits this long before the SOS goes out, so a dropped phone does not alarm the family.';
+      'गिरने का पता चलने के बाद SOS जाने से पहले इतना इंतज़ार होता है, ताकि फ़ोन गिरने पर परिवार को गलत अलार्म न जाए।';
 
   @override
   String get settingsFixedInBuild =>
-      'Fixed in this build. The rules engine decides the band; the AI only explains it.';
+      'इस बिल्ड में निश्चित। नियम इंजन बैंड तय करता है; AI केवल उसे समझाता है।';
 
   @override
-  String get settingsPatientsTitle => 'Paired devices';
+  String get settingsPatientsTitle => 'जुड़े हुए उपकरण';
 
   @override
-  String get settingsEmergencyContacts => 'Emergency contacts';
+  String get settingsEmergencyContacts => 'आपातकालीन संपर्क';
 
   @override
-  String get settingsChecking => 'Checking.';
+  String get settingsChecking => 'जाँच हो रही है…';
 
   @override
-  String get settingsUnavailable => 'Unavailable';
+  String get settingsUnavailable => 'उपलब्ध नहीं';
 
   @override
-  String get settingsWorkerName => 'Health worker';
+  String get settingsWorkerName => 'स्वास्थ्य कार्यकर्ता';
 
   @override
-  String get settingsNameEmpty => 'Add your name so it appears on an SOS';
+  String get settingsNameEmpty => 'अपना नाम जोड़ें ताकि वह SOS पर दिखे';
 
   @override
-  String get settingsEdit => 'Edit';
+  String get settingsEdit => 'संपादित करें';
 
   @override
-  String get settingsYourDetails => 'Your details';
+  String get settingsYourDetails => 'आपका विवरण';
 
   @override
-  String get settingsName => 'Name';
+  String get settingsName => 'नाम';
 
   @override
-  String get settingsWorkerId => 'Worker ID';
+  String get settingsWorkerId => 'कार्यकर्ता ID';
 
   @override
-  String get settingsFacility => 'Facility';
+  String get settingsFacility => 'स्वास्थ्य केंद्र';
 
   @override
-  String get settingsStorageDeletion => 'Storage, export & deletion';
+  String get settingsStorageDeletion => 'स्टोरेज, निर्यात और डेटा हटाना';
 
   @override
-  String get settingsMeasuring => 'Measuring.';
+  String get settingsMeasuring => 'माप रहा है…';
 
   @override
-  String get settingsUsageUnavailable => 'Usage unavailable';
+  String get settingsUsageUnavailable => 'उपयोग जानकारी उपलब्ध नहीं';
 
   @override
-  String get settingsNonePaired => 'None paired yet';
+  String get settingsNonePaired => 'अभी कोई उपकरण जुड़ा नहीं';
 
   @override
-  String get settingsCouldNotReadDevices => 'Could not read paired devices';
+  String get settingsCouldNotReadDevices => 'जुड़े हुए उपकरण पढ़े नहीं जा सके';
 
   @override
-  String get settingsSosNotArmed => 'SOS not armed';
+  String get settingsSosNotArmed => 'SOS सक्रिय नहीं है';
 
   @override
-  String get settingsBpCalibration => 'BP calibration';
+  String get settingsBpCalibration => 'BP कैलिब्रेशन';
 
   @override
-  String get settingsToday => 'today';
+  String get settingsToday => 'आज';
 
   @override
-  String get settingsYesterday => 'yesterday';
+  String get settingsYesterday => 'कल';
 
   @override
-  String get settingsWhatThisAppIsNot => 'What this app is not';
+  String get settingsWhatThisAppIsNot => 'यह ऐप क्या नहीं है';
 
   @override
   String get settingsDisclaimerBody =>
-      'SwasthyaSetu AI is a screening and decision-support tool. It is not a certified medical device and it does not diagnose. The deterministic rules engine decides the risk band; the AI only puts that result into words. Cuffless blood pressure is experimental and is not clinically validated. Every result needs a qualified clinician to confirm it.';
+      'स्वास्थ्यसेतु AI केवल एक जाँच और निर्णय-सहायता उपकरण है। यह प्रमाणित चिकित्सा यंत्र नहीं है और न ही रोग का निदान करता है। निश्चित नियम इंजन जोखिम बैंड तय करता है; AI केवल उसे शब्दों में समझाता है। कफ-रहित रक्तचाप प्रयोगात्मक है और क्लिनिकली सत्यापित नहीं है। हर परिणाम की पुष्टि योग्य चिकित्सक से कराएँ।';
 
   @override
   String settingsContactsSaved(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count contacts saved',
-      one: '1 contact saved',
+      other: '$count संपर्क सहेजे गए',
+      one: '1 संपर्क सहेजा गया',
     );
     return '$_temp0';
   }
 
   @override
   String settingsLastDoneAgo(String when) {
-    return 'last done $when';
+    return 'अंतिम बार $when';
   }
 
   @override
   String settingsDaysAgo(int days) {
-    return '$days days ago';
+    return '$days दिन पहले';
   }
 
   @override
   String settingsMonthsAgo(int months) {
-    return '$months months ago';
+    return '$months महीने पहले';
   }
 }

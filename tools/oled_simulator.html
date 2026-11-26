@@ -1,0 +1,1572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SwasthyaSetu AI — ESP32 Hardware OLED & Audio Simulator</title>
+  <style>
+    :root {
+      --bg: #0b1118;
+      --panel: #131d27;
+      --panel-border: #1e2d3d;
+      --accent: #00e5ff;
+      --led-off: #0b2236;
+      --led-on: #00d9ff;
+      --oled-bg: #03080d;
+      --oled-pix: #d9f7ff;
+      --oled-glow: rgba(0, 229, 255, 0.55);
+      --text: #e2e8f0;
+      --text-muted: #7e94a8;
+      --btn-bg: #1c2834;
+      --btn-hover: #273747;
+      --btn-active: #00b4d8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 16px;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 24px;
+    }
+
+    header h1 {
+      font-size: 1.6rem;
+      font-weight: 700;
+      letter-spacing: 1px;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+
+    header h1 span {
+      background: linear-gradient(135deg, #00e5ff, #0077b6);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    header p {
+      color: var(--text-muted);
+      font-size: 0.9rem;
+      margin-top: 4px;
+    }
+
+    .main-layout {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 32px;
+      justify-content: center;
+      align-items: flex-start;
+      max-width: 1100px;
+      width: 100%;
+    }
+
+    /* Hardware Enclosure */
+    .device-chassis {
+      background: radial-gradient(circle at 50% 20%, #202b37 0%, #111720 100%);
+      border: 3px solid #2d3e50;
+      box-shadow: 0 20px 45px rgba(0,0,0,0.7), inset 0 1px 2px rgba(255,255,255,0.15);
+      border-radius: 36px;
+      padding: 28px 24px 32px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: relative;
+      width: 380px;
+    }
+
+    .screws {
+      position: absolute;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #475569;
+      box-shadow: inset 1px 1px 2px #000;
+    }
+    .screws.tl { top: 14px; left: 16px; }
+    .screws.tr { top: 14px; right: 16px; }
+    .screws.bl { bottom: 14px; left: 16px; }
+    .screws.br { bottom: 14px; right: 16px; }
+
+    .brand-stamp {
+      font-size: 0.75rem;
+      letter-spacing: 2px;
+      color: #64748b;
+      font-weight: 700;
+      margin-bottom: 14px;
+      text-transform: uppercase;
+    }
+
+    /* Screen Bezel */
+    .oled-bezel {
+      background: #020406;
+      border: 3px solid #1a232f;
+      border-radius: 12px;
+      padding: 10px 10px 14px;
+      box-shadow: inset 0 4px 12px rgba(0,0,0,0.9), 0 2px 6px rgba(255,255,255,0.05);
+      position: relative;
+    }
+
+    .screen-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      padding: 0 4px;
+    }
+
+    .screen-tag {
+      font-size: 0.65rem;
+      color: #475569;
+      font-family: monospace;
+      letter-spacing: 1px;
+    }
+
+    /* Virtual Status LED */
+    .led-cluster {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .led-label {
+      font-size: 0.65rem;
+      color: #64748b;
+      font-family: monospace;
+      font-weight: bold;
+    }
+    .hardware-led {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--led-off);
+      border: 1px solid #1e293b;
+      transition: background 0.04s, box-shadow 0.04s;
+    }
+    .hardware-led.lit {
+      background: var(--led-on);
+      box-shadow: 0 0 10px var(--led-on), 0 0 18px #00e5ff;
+    }
+
+    /* OLED Canvas: 128x64 display scaled 4x = 512x256 */
+    .canvas-wrapper {
+      position: relative;
+      width: 320px;
+      height: 160px;
+      background: var(--oled-bg);
+      border-radius: 4px;
+      overflow: hidden;
+      box-shadow: inset 0 0 18px rgba(0, 180, 216, 0.08);
+    }
+
+    canvas#oled {
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      display: block;
+      filter: drop-shadow(0 0 1.2px var(--oled-glow));
+    }
+
+    .scanlines {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%);
+      background-size: 100% 4px;
+      pointer-events: none;
+      opacity: 0.45;
+    }
+
+    /* Hardware Buttons Container */
+    .button-bank {
+      margin-top: 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      width: 100%;
+    }
+
+    .nav-buttons-row {
+      display: flex;
+      justify-content: space-between;
+      width: 100%;
+      padding: 0 12px;
+      gap: 18px;
+    }
+
+    .hw-btn {
+      background: linear-gradient(180deg, #2a3746 0%, #1a232e 100%);
+      border: 2px solid #3b4d61;
+      border-radius: 12px;
+      color: #f1f5f9;
+      font-weight: 700;
+      font-size: 0.85rem;
+      padding: 12px 14px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      box-shadow: 0 6px 0 #101720, 0 8px 14px rgba(0,0,0,0.6);
+      transition: all 0.06s ease;
+      touch-action: manipulation;
+    }
+
+    .hw-btn:hover {
+      background: linear-gradient(180deg, #324354 0%, #1f2a37 100%);
+      border-color: #4b627b;
+    }
+
+    .hw-btn:active, .hw-btn.active {
+      transform: translateY(4px);
+      box-shadow: 0 2px 0 #101720, 0 3px 6px rgba(0,0,0,0.5);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .hw-btn .btn-num {
+      font-size: 0.65rem;
+      color: #94a3b8;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+    }
+
+    .hw-btn.main-btn {
+      width: 180px;
+      padding: 14px 18px;
+      background: linear-gradient(180deg, #0284c7 0%, #0369a1 100%);
+      border-color: #38bdf8;
+      box-shadow: 0 6px 0 #075985, 0 8px 16px rgba(2, 132, 199, 0.4);
+    }
+
+    .hw-btn.main-btn:hover {
+      background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
+    }
+
+    .hw-btn.main-btn:active, .hw-btn.main-btn.active {
+      box-shadow: 0 2px 0 #075985;
+      transform: translateY(4px);
+    }
+
+    .hw-btn.nav-btn {
+      flex: 1;
+    }
+
+    .button-legend {
+      margin-top: 10px;
+      font-size: 0.72rem;
+      color: #64748b;
+      text-align: center;
+      line-height: 1.4;
+    }
+
+    /* Simulation Control Board */
+    .controls-panel {
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 20px;
+      padding: 24px;
+      flex: 1;
+      min-width: 340px;
+      max-width: 520px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+    }
+
+    .controls-panel h2 {
+      font-size: 1.15rem;
+      font-weight: 600;
+      margin-bottom: 18px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--panel-border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .controls-panel h2 .badge {
+      font-size: 0.7rem;
+      background: rgba(0, 229, 255, 0.15);
+      color: var(--accent);
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(0, 229, 255, 0.3);
+    }
+
+    .control-group {
+      margin-bottom: 18px;
+    }
+
+    .control-label {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: #94a3b8;
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+
+    .control-label .val {
+      color: var(--accent);
+      font-family: monospace;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      height: 6px;
+      border-radius: 3px;
+      background: #1e293b;
+      outline: none;
+      -webkit-appearance: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--accent);
+      cursor: pointer;
+      box-shadow: 0 0 6px var(--accent);
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      background: #0f172a;
+      border-radius: 8px;
+      border: 1px solid #1e293b;
+      margin-bottom: 10px;
+      cursor: pointer;
+    }
+    .toggle-row:hover { border-color: #334155; }
+    .toggle-row span { font-size: 0.85rem; font-weight: 500; }
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 40px;
+      height: 22px;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0;
+      background-color: #334155;
+      transition: .2s;
+      border-radius: 22px;
+    }
+    .slider:before {
+      position: absolute; content: ""; height: 16px; width: 16px; left: 3px; bottom: 3px;
+      background-color: white;
+      transition: .2s;
+      border-radius: 50%;
+    }
+    input:checked + .slider { background-color: #0284c7; }
+    input:checked + .slider:before { transform: translateX(18px); }
+
+    .action-btn-row {
+      display: flex;
+      gap: 10px;
+      margin-top: 20px;
+    }
+
+    .sub-btn {
+      flex: 1;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: var(--text);
+      font-weight: 600;
+      font-size: 0.8rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .sub-btn:hover { background: #334155; border-color: #64748b; }
+    .sub-btn.reboot { border-color: #e11d48; color: #fda4af; }
+    .sub-btn.reboot:hover { background: #e11d48; color: white; }
+
+    .audio-notice {
+      margin-top: 14px;
+      padding: 8px 12px;
+      background: rgba(0, 229, 255, 0.08);
+      border-left: 3px solid var(--accent);
+      font-size: 0.75rem;
+      color: #94a3b8;
+      border-radius: 0 6px 6px 0;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1><span>SWASTHYASETU AI</span> — HARDWARE SIMULATOR</h1>
+    <p>Real-time 128x64 OLED display, Piezo PWM Buzzer, GPIO2 LED, and 3-Button Navigation</p>
+  </header>
+
+  <div class="main-layout">
+
+    <!-- Handheld Device Enclosure -->
+    <div class="device-chassis">
+      <div class="screws tl"></div>
+      <div class="screws tr"></div>
+      <div class="screws bl"></div>
+      <div class="screws br"></div>
+
+      <div class="brand-stamp">SSAI-SENSE Rev-B</div>
+
+      <!-- OLED Bezel -->
+      <div class="oled-bezel">
+        <div class="screen-meta">
+          <div class="screen-tag">SSD1306 128x64</div>
+          <div class="led-cluster">
+            <span class="led-label">LED GPIO2</span>
+            <div class="hardware-led" id="hwLed"></div>
+          </div>
+        </div>
+
+        <div class="canvas-wrapper">
+          <canvas id="oled" width="128" height="64"></canvas>
+          <div class="scanlines"></div>
+        </div>
+      </div>
+
+      <!-- Physical Buttons -->
+      <div class="button-bank">
+        <button class="hw-btn main-btn" id="btn1">
+          <span class="btn-num">GPIO 12 (BTN 1)</span>
+          <span>START / STOP</span>
+        </button>
+
+        <div class="nav-buttons-row">
+          <button class="hw-btn nav-btn" id="btn3">
+            <span class="btn-num">GPIO 14 (BTN 3)</span>
+            <span>&lt; BACK / MUTE</span>
+          </button>
+
+          <button class="hw-btn nav-btn" id="btn2">
+            <span class="btn-num">GPIO 13 (BTN 2)</span>
+            <span>NEXT &gt; / HOME</span>
+          </button>
+        </div>
+
+        <div class="button-legend">
+          <b>Controls:</b> Click or Hold buttons.<br>
+          <b>Keys:</b> Space/Enter = BTN1 | Left Arrow = BTN3 | Right Arrow = BTN2
+        </div>
+      </div>
+    </div>
+
+    <!-- Simulation Control Board -->
+    <div class="controls-panel">
+      <h2>
+        <span>Sensor & Hardware Testbench</span>
+        <span class="badge">LIVE ENGINE</span>
+      </h2>
+
+      <!-- Toggles -->
+      <label class="toggle-row">
+        <span>Finger Placed on MAX30102 PPG</span>
+        <div class="switch">
+          <input type="checkbox" id="chkFinger" checked>
+          <span class="slider"></span>
+        </div>
+      </label>
+
+      <label class="toggle-row">
+        <span>AD8232 ECG Leads Attached</span>
+        <div class="switch">
+          <input type="checkbox" id="chkEcgLeads" checked>
+          <span class="slider"></span>
+        </div>
+      </label>
+
+      <label class="toggle-row">
+        <span>BLE Smartphone App Connected</span>
+        <div class="switch">
+          <input type="checkbox" id="chkBle">
+          <span class="slider"></span>
+        </div>
+      </label>
+
+      <!-- Sliders -->
+      <div class="control-group">
+        <div class="control-label">
+          <span>Battery Level</span>
+          <span class="val" id="valBatt">88%</span>
+        </div>
+        <input type="range" id="rngBatt" min="5" max="100" value="88">
+      </div>
+
+      <div class="control-group">
+        <div class="control-label">
+          <span>Patient Heart Rate</span>
+          <span class="val" id="valHr">74 BPM</span>
+        </div>
+        <input type="range" id="rngHr" min="45" max="150" value="74">
+      </div>
+
+      <div class="control-group">
+        <div class="control-label">
+          <span>SpO₂ Saturation</span>
+          <span class="val" id="valSpo2">98%</span>
+        </div>
+        <input type="range" id="rngSpo2" min="80" max="100" value="98">
+      </div>
+
+      <div class="control-group">
+        <div class="control-label">
+          <span>Body Temperature</span>
+          <span class="val" id="valTemp">36.8 °C</span>
+        </div>
+        <input type="range" id="rngTemp" min="340" max="410" value="368">
+      </div>
+
+      <div class="control-group">
+        <div class="control-label">
+          <span>Piezo Buzzer Audio Volume</span>
+          <span class="val" id="valVol">60%</span>
+        </div>
+        <input type="range" id="rngVol" min="0" max="100" value="60">
+      </div>
+
+      <div class="action-btn-row">
+        <button class="sub-btn reboot" id="btnReboot">⚡ Power Cycle / Boot Intro</button>
+        <button class="sub-btn" id="btnSoundToggle">🔊 Toggle Sound (Mute)</button>
+      </div>
+
+      <div class="audio-notice">
+        <b>Web Audio Note:</b> Browser sound requires a click to initialize. Click anywhere or press Power Cycle to hear the ~4.2 s C-major startup melody synced with the boot animation!
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    // ========================================================
+    // SWASTHYASETU AI OLED DISPLAY & HARDWARE SIMULATOR (JS)
+    // ========================================================
+
+    const canvas = document.getElementById('oled');
+    const ctx = canvas.getContext('2d');
+    const hwLed = document.getElementById('hwLed');
+
+    // Display constants
+    const W = 128, H = 64;
+
+    // Firmware States
+    const PAGE_HOME = 0, PAGE_SPO2 = 1, PAGE_ECG = 2, PAGE_TEMP = 3, PAGE_SYS = 4;
+    const SYS_IDLE = 0, MEASURE_SPO2 = 1, MEASURE_ECG = 2, MEASURE_TEMP = 3, MEASURE_DUAL = 4;
+
+    let currentPage = PAGE_HOME;
+    let sysState = SYS_IDLE;
+    let measurementStartTime = 0;
+    let measurementDuration = 0;
+    let measurementStartAnimTime = 0;
+    let justCompletedPage = -1;
+    let completeAnimTime = 0;
+
+    let toastText = "";
+    let toastUntil = 0;
+    let soundMuted = false;
+
+    let lastDeviceConnectedSeen = false;
+    let bleStateChangeValid = false;
+    let bleStateChangeAnimTime = 0;
+    let bleStateChangeWasConnect = false;
+
+    const ANIM_STING_MS = 400;
+    const ANIM_COMPLETE_MS = 600;
+    const ANIM_BLE_MS = 500;
+    const LOW_BATTERY_PCT = 15;
+
+    // Simulation Live State
+    let batteryPercent = 88;
+    let heartRate = 74;
+    let spo2 = 98;
+    let bodyTemp = 36.8;
+    let fingerPresent = true;
+    let leadOff = false;
+    let deviceConnected = false;
+
+    let showHeartIcon = false;
+    let lastBeatTime = 0;
+    let bleFrames = 0;
+    let ppgSamples = 100;
+    let ppgAlgoCount = 5;
+    let spo2Locked = true;
+
+    // Boot Intro Animation State
+    let isBooting = true;
+    let bootStartTime = performance.now();
+
+    // 16x16 Heart Bitmap
+    const bmp_heart_16 = [
+      0x00, 0x00, 0x1c, 0x38, 0x3e, 0x7c, 0x7f, 0xfe, 0x7f, 0xfe, 0x7f,
+      0xfe, 0x7f, 0xfe, 0x3f, 0xfc, 0x1f, 0xf8, 0x0f, 0xf0, 0x07, 0xe0,
+      0x03, 0xc0, 0x01, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+    ];
+
+    // ECG Ring Buffer (128 samples)
+    const ecgHistory = new Int8Array(128);
+    let ecgHead = 0;
+    let ecgPhase = 0;
+
+    // ========================================================
+    // PIEZO BUZZER WEB AUDIO ENGINE
+    // ========================================================
+    let audioCtx = null;
+    let buzzerVolume = 0.6;
+
+    function getAudioContext() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+      return audioCtx;
+    }
+
+    // Melodies accurately matching the ESP32 firmware ToneMelody tables
+    const MELODIES = {
+      // Calm, lyrical C-major startup melody (~4.2 s) matching M_STARTUP_SONG in SSAI_SENSE_final.ino
+      STARTUP_SONG: [
+        [1047, 190], [0, 40],   // C6
+        [1319, 190], [0, 40],   // E6
+        [1568, 220], [0, 45],   // G6
+        [2093, 380], [0, 140],  // C7
+        [1760, 190], [0, 40],   // A6
+        [1568, 190], [0, 40],   // G6
+        [1319, 210], [0, 45],   // E6
+        [1568, 380], [0, 160],  // G6
+        [1397, 180], [0, 35],   // F6
+        [1319, 180], [0, 35],   // E6
+        [1175, 200], [0, 40],   // D6
+        [1568, 220], [0, 45],   // G6
+        [2093, 560]             // C7 sustain resolve
+      ],
+      POWER_ON: [[1319, 70], [0, 90], [1568, 70], [0, 90], [2093, 90]],
+      READY: [[1568, 70], [0, 15], [2093, 70], [0, 15], [2637, 70], [0, 15], [3136, 220]],
+      TICK: [[2093, 22]],
+      LOGO: [[2093, 40], [0, 10], [2637, 90]],
+      CLICK: [[2400, 18]],
+      BACK: [[1800, 18]],
+      HOME: [[2093, 28], [0, 12], [1568, 45]],
+      START: [[1568, 55], [0, 10], [2093, 55], [0, 10], [2637, 110]],
+      STOP: [[2093, 65], [0, 10], [1568, 65], [0, 10], [1175, 140]],
+      COMPLETE: [[1568, 80], [0, 15], [2093, 80], [0, 15], [2637, 80], [0, 15], [3136, 280]],
+      FINGER_ON: [[2093, 35], [0, 20], [2637, 45]],
+      FINGER_OFF: [[2637, 35], [0, 20], [1760, 60]],
+      LOCKED: [[2349, 50], [0, 15], [3136, 150]],
+      LEAD_OFF: [[1760, 90], [0, 70], [1760, 90], [0, 70], [1760, 90]],
+      LEAD_OK: [[2349, 40]],
+      BLE_ON: [[1760, 40], [0, 25], [2349, 70]],
+      BLE_OFF: [[2349, 40], [0, 25], [1319, 90]],
+      LOW_BATT: [[1760, 100], [0, 60], [1319, 100], [0, 60], [988, 220]],
+      DENIED: [[1100, 60], [0, 35], [1100, 60]],
+      MUTE: [[2093, 40], [0, 10], [1319, 90]],
+      UNMUTE: [[1319, 40], [0, 10], [2093, 90]]
+    };
+
+    let activeOscs = [];
+
+    function sndStop() {
+      while (activeOscs.length > 0) {
+        const osc = activeOscs.pop();
+        try {
+          osc.stop();
+          osc.disconnect();
+        } catch (e) {}
+      }
+    }
+
+    function sndPlay(melodyName) {
+      if (soundMuted && melodyName !== 'MUTE') return;
+      const notes = MELODIES[melodyName];
+      if (!notes) return;
+
+      sndStop();
+      try {
+        const actx = getAudioContext();
+        let curTime = actx.currentTime + 0.01;
+
+        notes.forEach(([freq, duration]) => {
+          if (freq > 0) {
+            const osc = actx.createOscillator();
+            const gain = actx.createGain();
+            osc.type = 'square'; // piezo transducer sound
+            osc.frequency.setValueAtTime(freq, curTime);
+
+            gain.gain.setValueAtTime(Math.max(0.001, buzzerVolume * 0.15), curTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, curTime + duration / 1000);
+
+            osc.connect(gain);
+            gain.connect(actx.destination);
+
+            osc.start(curTime);
+            osc.stop(curTime + duration / 1000);
+            activeOscs.push(osc);
+            osc.onended = () => {
+              const idx = activeOscs.indexOf(osc);
+              if (idx >= 0) activeOscs.splice(idx, 1);
+            };
+          }
+          curTime += duration / 1000;
+        });
+      } catch (e) {
+        // audio context blocked by browser until first interaction
+      }
+    }
+
+    function sndPlayBeat(freq) {
+      if (soundMuted) return;
+      try {
+        const actx = getAudioContext();
+        const curTime = actx.currentTime;
+        const osc = actx.createOscillator();
+        const gain = actx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(freq, curTime);
+        gain.gain.setValueAtTime(Math.max(0.001, buzzerVolume * 0.12), curTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, curTime + 0.02);
+        osc.connect(gain);
+        gain.connect(actx.destination);
+        osc.start(curTime);
+        osc.stop(curTime + 0.02);
+      } catch (e) {}
+    }
+
+    // ========================================================
+    // STATUS LED (GPIO2) ENGINE — matches firmware updateStatusLed()
+    // ========================================================
+    let ledFlashUntil = 0;
+    let ledBleBlinkStartTime = 0;
+    let ledBleBlinkPulsesLeft = 0;
+    const LED_BLE_BLINK_ON_MS = 120;
+    const LED_BLE_BLINK_OFF_MS = 120;
+
+    function triggerLedFlash(durationMs) {
+      ledFlashUntil = performance.now() + durationMs;
+    }
+
+    function triggerBleBlink(connected, now) {
+      ledBleBlinkStartTime = now;
+      ledBleBlinkPulsesLeft = connected ? 2 : 4;
+    }
+
+    function updateHardwareLed(now) {
+      let isLit = false;
+      if (sysState === MEASURE_SPO2 || sysState === MEASURE_ECG || sysState === MEASURE_DUAL) {
+        isLit = showHeartIcon;
+      } else if (now < ledFlashUntil) {
+        isLit = true;
+      } else if (ledBleBlinkPulsesLeft > 0) {
+        const elapsed = now - ledBleBlinkStartTime;
+        const cycleMs = LED_BLE_BLINK_ON_MS + LED_BLE_BLINK_OFF_MS;
+        if (elapsed >= ledBleBlinkPulsesLeft * cycleMs) {
+          ledBleBlinkPulsesLeft = 0;
+          isLit = false;
+        } else {
+          isLit = (elapsed % cycleMs) < LED_BLE_BLINK_ON_MS;
+        }
+      } else {
+        // Idle heartbeat beacon: 25ms pulse every 2.5s
+        const idlePhase = now % 2500;
+        isLit = (idlePhase < 25);
+      }
+      hwLed.classList.toggle('lit', isLit);
+    }
+
+    // ========================================================
+    // MONOCHROME 5x7 FONT & GRAPHICS ENGINE
+    // ========================================================
+    function easeOutCubic(t) {
+      return 1 - Math.pow(1 - t, 3);
+    }
+
+    function breathe01(ms, periodMs) {
+      return (Math.sin(2.0 * Math.PI * (ms % periodMs) / periodMs) + 1.0) * 0.5;
+    }
+
+    function drawPixel(x, y, color = 1) {
+      if (x < 0 || x >= W || y < 0 || y >= H) return;
+      ctx.fillStyle = color ? '#d9f7ff' : '#03080d';
+      ctx.fillRect(x, y, 1, 1);
+    }
+
+    function clearScreen() {
+      ctx.fillStyle = '#03080d';
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    function drawRect(x, y, w, h, color = 1) {
+      ctx.strokeStyle = color ? '#d9f7ff' : '#03080d';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    }
+
+    function fillRect(x, y, w, h, color = 1) {
+      ctx.fillStyle = color ? '#d9f7ff' : '#03080d';
+      ctx.fillRect(x, y, w, h);
+    }
+
+    function drawCircle(x, y, r, color = 1) {
+      ctx.strokeStyle = color ? '#d9f7ff' : '#03080d';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+
+    function fillCircle(x, y, r, color = 1) {
+      ctx.fillStyle = color ? '#d9f7ff' : '#03080d';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+
+    function drawLine(x1, y1, x2, y2, color = 1) {
+      ctx.strokeStyle = color ? '#d9f7ff' : '#03080d';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x1 + 0.5, y1 + 0.5);
+      ctx.lineTo(x2 + 0.5, y2 + 0.5);
+      ctx.stroke();
+    }
+
+    function drawBitmap(x, y, bitmap, w, h) {
+      for (let j = 0; j < h; j++) {
+        for (let i = 0; i < w; i++) {
+          const byteIdx = j * 2 + Math.floor(i / 8);
+          const bitIdx = 7 - (i % 8);
+          if ((bitmap[byteIdx] >> bitIdx) & 1) {
+            drawPixel(x + i, y + j, 1);
+          }
+        }
+      }
+    }
+
+    function printText(str, x, y, size = 1) {
+      ctx.font = `${size * 8}px monospace`;
+      ctx.fillStyle = '#d9f7ff';
+      ctx.textBaseline = 'top';
+      ctx.fillText(str, x, y);
+    }
+
+    function measureTextWidth(str, size = 1) {
+      ctx.font = `${size * 8}px monospace`;
+      return Math.ceil(ctx.measureText(str).width);
+    }
+
+    function drawBootCheck(x, y) {
+      drawLine(x, y + 3, x + 2, y + 5, 1);
+      drawLine(x + 2, y + 5, x + 6, y - 1, 1);
+    }
+
+    function drawProgressBar(y, elapsed, total) {
+      drawRect(14, y, 100, 6, 1);
+      if (total === 0) {
+        const scanPos = Math.floor((elapsed / 25) % 88);
+        fillRect(16 + scanPos, y + 1, 10, 4, 1);
+        return;
+      }
+      let fill = Math.floor((elapsed * 96) / total);
+      fill = Math.max(0, Math.min(96, fill));
+      fillRect(16, y + 1, fill, 4, 1);
+    }
+
+    function drawStartSting(ms, label) {
+      let t = (ms - measurementStartAnimTime) / ANIM_STING_MS;
+      if (t > 1.0) t = 1.0;
+      const r = 4 + Math.floor(easeOutCubic(t) * 14);
+      drawCircle(64, 32, r, 1);
+      if (r > 4) drawCircle(64, 32, r - 4, 1);
+      const innerR = Math.floor(r * 0.25 + breathe01(ms, 200) * r * 0.12);
+      if (innerR > 1 && innerR < r - 5) fillCircle(64, 32, innerR, 1);
+      if (r > 8) {
+        const sparkR = r + 2;
+        drawPixel(64 + sparkR, 32, 1);
+        drawPixel(64 - sparkR, 32, 1);
+        drawPixel(64, 32 + sparkR, 1);
+        drawPixel(64, 32 - sparkR, 1);
+      }
+      const bw = measureTextWidth(label, 1);
+      fillRect(64 - Math.floor(bw / 2) - 2, 28, bw + 4, 10, 0);
+      printText(label, 64 - Math.floor(bw / 2), 29, 1);
+    }
+
+    function justCompleted(page, ms) {
+      return justCompletedPage === page && (ms - completeAnimTime) < ANIM_COMPLETE_MS;
+    }
+
+    function drawCompleteCelebration(ms) {
+      let t = (ms - completeAnimTime) / ANIM_COMPLETE_MS;
+      if (t > 1.0) t = 1.0;
+      const pop = Math.max(0.35, 1.0 - Math.abs(t - 0.3) * 1.6);
+      const r = Math.floor(10 * pop);
+      drawCircle(64, 24, r, 1);
+      drawBootCheck(60, 21);
+      printText("READING SAVED", 25, 42, 1);
+    }
+
+    function drawLeadOffPrompt(ms) {
+      const p = breathe01(ms, 900);
+      const r = 6 + Math.floor(p * 4);
+      drawCircle(64, 26, r, 1);
+      drawLine(61, 26 - r - 4, 61, 26 - r + 1, 1);
+      drawLine(67, 26 - r - 4, 67, 26 - r + 1, 1);
+      const msg = "REATTACH ELECTRODE";
+      const bw = measureTextWidth(msg, 1);
+      printText(msg, 64 - Math.floor(bw / 2), 43, 1);
+    }
+
+    function drawLowBatteryOverlay(ms) {
+      if (batteryPercent >= LOW_BATTERY_PCT) return;
+      if (breathe01(ms, 1000) < 0.5) return;
+      drawRect(112, 1, 14, 7, 1);
+      fillRect(126, 3, 2, 3, 1);
+      fillRect(113, 2, 3, 5, 1);
+    }
+
+    function drawBleStateChangeOverlay(ms) {
+      if (!bleStateChangeValid || ms - bleStateChangeAnimTime >= ANIM_BLE_MS) return;
+      const msg = bleStateChangeWasConnect ? "BLE LINKED" : "BLE LOST";
+      fillRect(0, 54, 128, 10, 0);
+      const bw = measureTextWidth(msg, 1);
+      const x = 64 - Math.floor(bw / 2);
+      drawRect(x - 4, 54, bw + 8, 10, 1);
+      printText(msg, x, 55, 1);
+    }
+
+    function drawPageDots() {
+      if (sysState !== SYS_IDLE) return;
+      for (let i = 0; i < 5; i++) {
+        const x = 40 + i * 12;
+        if (i === currentPage) {
+          fillRect(x - 3, 58, 7, 3, 1);
+        } else {
+          fillRect(x - 1, 59, 3, 2, 1);
+        }
+      }
+    }
+
+    function showToast(text, durationMs) {
+      toastText = text;
+      toastUntil = performance.now() + durationMs;
+    }
+
+    function drawToast(now) {
+      if (now >= toastUntil || !toastText) return;
+      if (bleStateChangeValid && (now - bleStateChangeAnimTime < ANIM_BLE_MS)) return;
+      fillRect(0, 54, 128, 10, 0);
+      const bw = measureTextWidth(toastText, 1);
+      const x = 64 - Math.floor(bw / 2);
+      drawRect(x - 4, 54, bw + 8, 10, 1);
+      printText(toastText, x, 55, 1);
+    }
+
+    // ========================================================
+    // FIRMWARE UI PAGES PIXEL REPLICATION (3-ZONE LAYOUT)
+    // ========================================================
+
+    // Page 0: Home Dashboard
+    function drawPageHome(ms) {
+      printText("SWASTHYASETU AI", 2, 1, 1);
+      drawLine(0, 10, 128, 10, 1);
+
+      const pulse = Math.floor(ms / 400) % 2 === 0;
+      if (pulse) fillCircle(64, 27, 6, 1);
+      else drawCircle(64, 27, 6, 1);
+
+      const radarR = 9 + Math.floor(breathe01(ms, 3000) * 3);
+      drawCircle(64, 27, radarR, 1);
+
+      const angle = (ms / 12) % 360;
+      const dotX = Math.floor(64 + 12.0 * Math.cos(angle * Math.PI / 180));
+      const dotY = Math.floor(27 + 12.0 * Math.sin(angle * Math.PI / 180));
+      fillRect(dotX - 1, dotY - 1, 3, 3, 1);
+
+      // Left Battery Status Meter
+      printText(`${batteryPercent}%`, 2, 15, 1);
+      drawRect(2, 25, 16, 8, 1);
+      fillRect(18, 27, 2, 4, 1);
+      const bFill = Math.max(1, Math.min(14, Math.floor((batteryPercent * 14) / 100)));
+      fillRect(3, 26, bFill, 6, 1);
+
+      // Right BLE Radio Status
+      printText("BLE", 95, 14, 1);
+      if (deviceConnected) {
+        fillCircle(104, 33, 2, 1);
+        const wave = Math.floor(ms / 300) % 3;
+        if (wave >= 1) drawCircle(104, 33, 5, 1);
+        if (wave >= 2) drawCircle(104, 33, 7, 1);
+      } else {
+        drawCircle(104, 33, 3, 1);
+      }
+
+      drawLine(0, 42, 128, 42, 1);
+      printText(deviceConnected ? "READY  [LINK OK]" : "SEARCHING PHONE...", 4, 45, 1);
+    }
+
+    // Page 1: Pulse Oximeter (SpO2 & HR)
+    function drawPageSpO2(ms) {
+      printText("PULSE OXIMETER", 0, 1, 1);
+      drawLine(0, 10, 128, 10, 1);
+
+      if (sysState === MEASURE_SPO2) {
+        if (ms - measurementStartAnimTime < ANIM_STING_MS) {
+          drawStartSting(ms, "SpO2");
+          return;
+        }
+        const elapsed = ms - measurementStartTime;
+        if (!fingerPresent) {
+          printText("PLACE FINGER...", 0, 18, 1);
+          printText("Rest gently on glass", 0, 30, 1);
+        } else if (elapsed < 1200) {
+          printText("CALIBRATING...", 0, 18, 1);
+          const pct = Math.min(99, Math.floor((elapsed / 1200) * 100));
+          printText(`Acquiring: ${pct}%`, 0, 30, 1);
+        } else if (elapsed < 2200) {
+          printText("SETTLING...", 0, 18, 1);
+          printText("Hold finger still", 0, 30, 1);
+        } else {
+          printText(`HR:   ${heartRate} BPM`, 0, 14, 1);
+          printText(`SpO2: ${spo2} %`, 0, 24, 1);
+
+          if (spo2Locked) {
+            printText("[ LOCKED ]", 0, 34, 1);
+          } else {
+            const dots = ".".repeat(Math.floor(ms / 500) % 4);
+            printText("Stabilizing" + dots, 0, 34, 1);
+          }
+
+          if (showHeartIcon) {
+            drawBitmap(104, 15, bmp_heart_16, 16, 16);
+          }
+        }
+
+        if (measurementDuration === 0) {
+          const sec = Math.floor(elapsed / 1000);
+          const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+          const ss = String(sec % 60).padStart(2, '0');
+          printText(`LIVE ${mm}:${ss} [CONT]`, 0, 45, 1);
+        }
+        drawProgressBar(57, elapsed, measurementDuration);
+      } else if (justCompleted(PAGE_SPO2, ms)) {
+        drawCompleteCelebration(ms);
+      } else {
+        printText(`Last: ${spo2}% | ${heartRate}bpm`, 0, 16, 1);
+        printText("BTN1: Start 30s", 0, 30, 1);
+        printText("Hold BTN1: Continuous", 0, 42, 1);
+      }
+    }
+
+    // Page 2: ECG Monitor (bounded y=12..53 viewport)
+    function drawPageECG(ms) {
+      if (sysState === MEASURE_ECG || sysState === MEASURE_DUAL) {
+        const elapsed = ms - measurementStartTime;
+        if (ms - measurementStartAnimTime < ANIM_STING_MS) {
+          printText(sysState === MEASURE_DUAL ? "DUAL MONITOR" : "ECG MONITOR", 0, 1, 1);
+          drawLine(0, 10, 128, 10, 1);
+          drawStartSting(ms, sysState === MEASURE_DUAL ? "DUAL" : "ECG");
+          return;
+        }
+
+        if (leadOff) {
+          printText("ECG", 0, 1, 1);
+          if (measurementDuration === 0) {
+            const sec = Math.floor(elapsed / 1000);
+            const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+            const ss = String(sec % 60).padStart(2, '0');
+            printText(`${mm}:${ss}[C]`, 57, 1, 1);
+          }
+          drawLine(0, 10, 128, 10, 1);
+          drawLeadOffPrompt(ms);
+          drawProgressBar(57, elapsed, measurementDuration);
+          return;
+        }
+
+        if (sysState === MEASURE_DUAL) {
+          printText(`${heartRate}B ${spo2}%`, 0, 1, 1);
+        } else {
+          printText(`${heartRate} BPM`, 0, 1, 1);
+        }
+        if (measurementDuration === 0) {
+          const sec = Math.floor(elapsed / 1000);
+          const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+          const ss = String(sec % 60).padStart(2, '0');
+          printText(`${mm}:${ss}[C]`, 57, 1, 1);
+        }
+        if (showHeartIcon) fillCircle(108, 4, 2, 1);
+        drawLine(0, 10, 128, 10, 1);
+
+        // Auto-scaled ECG Graph Viewport (y=12..53)
+        const Y_TOP = 12, Y_BOTTOM = 53, Y_PAD = 2;
+        const USABLE_H = (Y_BOTTOM - Y_PAD) - (Y_TOP + Y_PAD);
+        let lo = -12, hi = 26;
+        for (let i = 0; i < 128; i++) {
+          const v = ecgHistory[(ecgHead + i) & 127];
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+        const span = Math.max(24, hi - lo);
+        const yZero = Math.max(Y_TOP, Math.min(Y_BOTTOM, (Y_BOTTOM - Y_PAD) - Math.floor(((0 - lo) * USABLE_H) / span)));
+        for (let x = 0; x < 128; x += 4) drawPixel(x, yZero, 1);
+        for (let x = 0; x < 128; x += 32) {
+          drawPixel(x, Y_TOP, 1);
+          drawPixel(x, Y_BOTTOM, 1);
+        }
+        const mapY = (v) => Math.max(Y_TOP, Math.min(Y_BOTTOM, (Y_BOTTOM - Y_PAD) - Math.floor(((v - lo) * USABLE_H) / span)));
+        let prevY = mapY(ecgHistory[ecgHead & 127]);
+        for (let x = 1; x < 128; x++) {
+          const y = mapY(ecgHistory[(ecgHead + x) & 127]);
+          drawLine(x - 1, prevY, x, y, 1);
+          prevY = y;
+        }
+
+        drawProgressBar(57, elapsed, measurementDuration);
+      } else if (justCompleted(PAGE_ECG, ms)) {
+        printText("ECG MONITOR", 0, 1, 1);
+        drawLine(0, 10, 128, 10, 1);
+        drawCompleteCelebration(ms);
+      } else {
+        printText("ECG MONITOR", 0, 1, 1);
+        drawLine(0, 10, 128, 10, 1);
+        printText("BTN1: Start 30s ECG", 0, 20, 1);
+        printText("Hold: ECG+SpO2 Dual", 0, 34, 1);
+      }
+    }
+
+    // Page 3: Body Temperature
+    function drawPageTemp(ms) {
+      printText("BODY TEMPERATURE", 0, 1, 1);
+      drawLine(0, 10, 128, 10, 1);
+
+      if (sysState === MEASURE_TEMP) {
+        if (ms - measurementStartAnimTime < ANIM_STING_MS) {
+          drawStartSting(ms, "TEMP");
+          return;
+        }
+        drawRect(58, 13, 8, 28, 1);
+        drawCircle(62, 45, 5, 1);
+
+        const elapsed = ms - measurementStartTime;
+        const dur = measurementDuration > 0 ? measurementDuration : 5000;
+        const phase = measurementDuration > 0 ? elapsed : (elapsed % dur);
+        const fillHeight = Math.min(26, Math.floor((phase * 26) / dur));
+
+        fillCircle(62, 45, 3, 1);
+        fillRect(60, 40 - fillHeight, 4, fillHeight, 1);
+        drawProgressBar(57, elapsed, measurementDuration);
+      } else if (justCompleted(PAGE_TEMP, ms)) {
+        drawCompleteCelebration(ms);
+      } else {
+        printText(`${bodyTemp.toFixed(1)}C`, 20, 18, 2);
+        printText("BTN1: Start", 0, 42, 1);
+      }
+    }
+
+    // Page 4: System Status
+    function drawPageSys() {
+      printText("SYSTEM STATUS", 0, 1, 1);
+      printText(soundMuted ? "SND-" : "SND+", 84, 1, 1);
+      drawLine(0, 10, 128, 10, 1);
+
+      printText(`Bat: ${batteryPercent}% (3.92V)`, 0, 13, 1);
+      printText("SQI E:95 P:92 [OK]", 0, 21, 1);
+      printText("Sens MLX:+ MAX:+", 0, 29, 1);
+      printText("Aux  ENV:+ IMU:+", 0, 37, 1);
+      const txLabel = bleFrames >= 10000 ? `${Math.floor(bleFrames / 1000)}k` : `${bleFrames}`;
+      printText(`BLE:${deviceConnected ? 'LINKED' : 'ADV'} Tx:${txLabel}`, 0, 45, 1);
+    }
+
+    // ========================================================
+    // BOOT ANIMATION (~4.2 s synced with M_STARTUP_SONG)
+    // ========================================================
+    function renderBootAnimation(ms) {
+      const elapsed = ms - bootStartTime;
+
+      if (elapsed < 720) {
+        // Branded title reveal
+        const t = Math.min(1, elapsed / 660);
+        const revealX = Math.floor(easeOutCubic(t) * 128);
+        printText("SWASTHYA", 16, 8, 2);
+        printText("SETU AI", 22, 26, 2);
+        fillRect(revealX, 6, 128 - revealX, 36, 0);
+      } else if (elapsed < 1400) {
+        // Heart blips below SETU AI (y=45..60) + invert flash
+        if (elapsed >= 1320 && elapsed < 1360) {
+          fillRect(0, 0, 128, 64, 1);
+          return;
+        }
+        printText("SWASTHYA", 16, 8, 2);
+        printText("SETU AI", 22, 26, 2);
+        const p = elapsed - 720;
+        if (p < 140 || (p >= 240 && p < 380) || p >= 480) {
+          drawBitmap(56, 45, bmp_heart_16, 16, 16);
+        }
+      } else if (elapsed < 2250) {
+        // Plus-shaped Band-Aid cross arm by arm + invert flash
+        if (elapsed >= 2160 && elapsed < 2205) {
+          fillRect(0, 0, 128, 64, 1);
+          return;
+        }
+        const stageT = Math.min(1, (elapsed - 1400) / 560);
+        const cx = 64, cy = 30, arm = 4;
+        const step = Math.floor(easeOutCubic(stageT) * 18);
+        fillRect(cx - arm, cy - arm, arm * 2, arm * 2, 1);
+        if (step > 0) {
+          drawRect(cx - arm, cy - arm - step, arm * 2, step, 1);
+          drawRect(cx + arm, cy - arm, step, arm * 2, 1);
+          drawRect(cx - arm, cy + arm, arm * 2, step, 1);
+          drawRect(cx - arm - step, cy - arm, step, arm * 2, 1);
+        }
+        if (stageT > 0.85) printText("SWASTHYASETU AI", 19, 55, 1);
+      } else if (elapsed < 3060) {
+        // Tagline card slides in smoothly
+        const slideT = Math.min(1, (elapsed - 2250) / 480);
+        const offset = 64 - Math.floor(easeOutCubic(slideT) * 64);
+        drawRect(4 + offset, 6, 120, 52, 1);
+        if (slideT > 0.35) {
+          const textOff = Math.floor(offset / 2);
+          printText("Record vitals.", 14 + textOff, 14, 1);
+          printText("Get triage.", 14 + textOff, 26, 1);
+          printText("No internet needed.", 14 + textOff, 38, 1);
+        }
+      } else if (elapsed < 4250) {
+        // Hardware diagnostics with checkmarks + progress bar
+        drawRect(0, 0, 128, 64, 1);
+        printText("AI HARDWARE DIAG", 10, 6, 1);
+        drawLine(8, 16, 120, 16, 1);
+
+        const diagT = elapsed - 3060;
+        if (diagT > 120) {
+          printText("MLX90614 TEMP", 10, 22, 1);
+          drawBootCheck(106, 22);
+        }
+        if (diagT > 270) {
+          printText("MAX30102 PPG", 10, 33, 1);
+          drawBootCheck(106, 33);
+        }
+        if (diagT > 420) {
+          printText("AD8232 ECG", 10, 44, 1);
+          drawBootCheck(106, 44);
+        }
+
+        const barW = Math.min(106, Math.max(0, Math.floor(((diagT - 420) * 106) / 600)));
+        drawRect(10, 55, 108, 4, 1);
+        if (diagT > 420) fillRect(11, 56, barW, 2, 1);
+      } else {
+        isBooting = false;
+      }
+    }
+
+    // ========================================================
+    // MAIN RENDER & UPDATE LOOP
+    // ========================================================
+    function loop(ms) {
+      clearScreen();
+
+      if (isBooting) {
+        renderBootAnimation(ms);
+      } else {
+        switch (currentPage) {
+          case PAGE_HOME: drawPageHome(ms); break;
+          case PAGE_SPO2: drawPageSpO2(ms); break;
+          case PAGE_ECG:  drawPageECG(ms);  break;
+          case PAGE_TEMP: drawPageTemp(ms); break;
+          case PAGE_SYS:  drawPageSys();    break;
+        }
+
+        drawLowBatteryOverlay(ms);
+        drawPageDots();
+        drawToast(ms);
+        drawBleStateChangeOverlay(ms);
+      }
+
+      // ECG Sample synthesis (250 Hz simulation)
+      if (sysState === MEASURE_ECG || sysState === MEASURE_DUAL) {
+        ecgPhase += (heartRate / 60) * 0.08;
+        let v = Math.sin(ecgPhase) * 4;
+        // QRS peak simulation
+        if ((ecgPhase % (Math.PI * 2)) < 0.25) {
+          v += Math.sin((ecgPhase % (Math.PI * 2)) * 12) * 22;
+        }
+        ecgHistory[ecgHead] = Math.floor(v);
+        ecgHead = (ecgHead + 1) % 128;
+      }
+
+      // Heartbeat pulse triggers
+      const beatInterval = (60 / heartRate) * 1000;
+      if (ms - lastBeatTime >= beatInterval) {
+        lastBeatTime = ms;
+        showHeartIcon = true;
+        setTimeout(() => { showHeartIcon = false; }, 140);
+
+        if (sysState === MEASURE_SPO2 && fingerPresent && (ms - measurementStartTime > 2200)) {
+          // Pulse oximeter tone (pitch tied to SpO2: 1800..2600 Hz, matching firmware)
+          const clampedSpo2 = Math.max(80, Math.min(100, spo2));
+          const pitch = 1800 + (clampedSpo2 - 80) * 40;
+          sndPlayBeat(pitch);
+        }
+      }
+
+      // Auto-finish of timed sessions -> Reading Saved celebration
+      if (sysState !== SYS_IDLE && measurementDuration > 0) {
+        if (ms - measurementStartTime >= measurementDuration) {
+          sysState = SYS_IDLE;
+          justCompletedPage = currentPage;
+          completeAnimTime = ms;
+          sndPlay('COMPLETE');
+        }
+      }
+
+      updateHardwareLed(ms);
+      requestAnimationFrame(loop);
+    }
+
+    function startSimSession(mode, page, durationMs) {
+      sysState = mode;
+      currentPage = page;
+      measurementDuration = durationMs;
+      const now = performance.now();
+      measurementStartTime = now;
+      measurementStartAnimTime = now;
+      justCompletedPage = -1;
+      sndPlay('START');
+    }
+
+    // ========================================================
+    // BUTTON EVENT HANDLERS (BTN2=NEXT/HOME, BTN3=BACK/MUTE)
+    // ========================================================
+    function handleButton(btnId, isHold) {
+      const now = performance.now();
+      triggerLedFlash(40); // 40ms button tap optical flash
+
+      if (isBooting) {
+        // Skip boot on button press: clear screen & stop buzzer (mirrors BOOT_SKIP_CHECK)
+        isBooting = false;
+        sndStop();
+        return;
+      }
+
+      // Button 1: START / STOP
+      if (btnId === 1) {
+        if (isHold) {
+          if (sysState !== SYS_IDLE) {
+            sysState = SYS_IDLE;
+            justCompletedPage = currentPage;
+            completeAnimTime = now;
+            sndPlay('COMPLETE');
+          } else {
+            if (currentPage === PAGE_SPO2) startSimSession(MEASURE_SPO2, PAGE_SPO2, 0);
+            else if (currentPage === PAGE_ECG) startSimSession(MEASURE_DUAL, PAGE_ECG, 0);
+            else if (currentPage === PAGE_TEMP) startSimSession(MEASURE_TEMP, PAGE_TEMP, 5000);
+            else {
+              showToast("PICK A TEST: NEXT>", 1200);
+              sndPlay('DENIED');
+            }
+          }
+        } else {
+          if (sysState !== SYS_IDLE) {
+            showToast("HOLD BTN1 TO STOP", 1200);
+            sndPlay('DENIED');
+          } else {
+            if (currentPage === PAGE_SPO2) startSimSession(MEASURE_SPO2, PAGE_SPO2, 30000);
+            else if (currentPage === PAGE_ECG) startSimSession(MEASURE_ECG, PAGE_ECG, 30000);
+            else if (currentPage === PAGE_TEMP) startSimSession(MEASURE_TEMP, PAGE_TEMP, 5000);
+            else {
+              showToast("PICK A TEST: NEXT>", 1200);
+              sndPlay('DENIED');
+            }
+          }
+        }
+      }
+
+      // Button 2: NEXT page / HOME (PHYSICAL RIGHT BUTTON)
+      if (btnId === 2) {
+        if (sysState !== SYS_IDLE) {
+          showToast("TEST RUNNING", 1200);
+          sndPlay('DENIED');
+          return;
+        }
+        if (isHold) {
+          if (currentPage !== PAGE_HOME) {
+            currentPage = PAGE_HOME;
+            toastUntil = 0;
+            toastText = "";
+            sndPlay('HOME');
+          }
+        } else {
+          currentPage = (currentPage + 1) % 5;
+          toastUntil = 0;
+          toastText = "";
+          sndPlay('CLICK');
+        }
+      }
+
+      // Button 3: BACK page / MUTE (PHYSICAL LEFT BUTTON)
+      if (btnId === 3) {
+        if (isHold) {
+          toggleMuteState();
+        } else {
+          if (sysState !== SYS_IDLE) {
+            showToast("TEST RUNNING", 1200);
+            sndPlay('DENIED');
+            return;
+          }
+          currentPage = (currentPage - 1 + 5) % 5;
+          toastUntil = 0;
+          toastText = "";
+          sndPlay('BACK');
+        }
+      }
+    }
+
+    function toggleMuteState() {
+      soundMuted = !soundMuted;
+      sndPlay(soundMuted ? 'MUTE' : 'UNMUTE');
+      showToast(soundMuted ? "SOUND OFF" : "SOUND ON", 1000);
+      document.getElementById('btnSoundToggle').textContent =
+        soundMuted ? "🔇 Unmute Sound" : "🔊 Toggle Sound (Mute)";
+    }
+
+    // Attach hold / click detectors to buttons
+    function setupHwButton(elemId, btnId) {
+      const btn = document.getElementById(elemId);
+      let downTime = 0;
+      let holdTimer = null;
+      let longFired = false;
+
+      const onDown = (e) => {
+        e.preventDefault();
+        getAudioContext();
+        downTime = performance.now();
+        longFired = false;
+        btn.classList.add('active');
+
+        holdTimer = setTimeout(() => {
+          longFired = true;
+          handleButton(btnId, true);
+        }, 800);
+      };
+
+      const onUp = (e) => {
+        e.preventDefault();
+        btn.classList.remove('active');
+        clearTimeout(holdTimer);
+        if (!longFired && performance.now() - downTime < 800) {
+          handleButton(btnId, false);
+        }
+      };
+
+      btn.addEventListener('mousedown', onDown);
+      btn.addEventListener('mouseup', onUp);
+      btn.addEventListener('touchstart', onDown);
+      btn.addEventListener('touchend', onUp);
+    }
+
+    setupHwButton('btn1', 1);
+    setupHwButton('btn2', 2); // NEXT
+    setupHwButton('btn3', 3); // BACK
+
+    // Keyboard Shortcuts
+    window.addEventListener('keydown', (e) => {
+      getAudioContext();
+      if (e.repeat) return;
+      if (e.code === 'Space' || e.code === 'Enter') {
+        document.getElementById('btn1').classList.add('active');
+        handleButton(1, false);
+      } else if (e.code === 'ArrowRight' || e.key === 'd') {
+        document.getElementById('btn2').classList.add('active');
+        handleButton(2, false);
+      } else if (e.code === 'ArrowLeft' || e.key === 'a') {
+        document.getElementById('btn3').classList.add('active');
+        handleButton(3, false);
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space' || e.code === 'Enter') document.getElementById('btn1').classList.remove('active');
+      if (e.code === 'ArrowRight' || e.key === 'd') document.getElementById('btn2').classList.remove('active');
+      if (e.code === 'ArrowLeft' || e.key === 'a') document.getElementById('btn3').classList.remove('active');
+    });
+
+    // Control Sliders & Toggles
+    document.getElementById('chkFinger').addEventListener('change', (e) => {
+      fingerPresent = e.target.checked;
+      sndPlay(fingerPresent ? 'FINGER_ON' : 'FINGER_OFF');
+    });
+    document.getElementById('chkEcgLeads').addEventListener('change', (e) => {
+      leadOff = !e.target.checked;
+      sndPlay(leadOff ? 'LEAD_OFF' : 'LEAD_OK');
+    });
+    document.getElementById('chkBle').addEventListener('change', (e) => {
+      deviceConnected = e.target.checked;
+      const now = performance.now();
+      lastDeviceConnectedSeen = deviceConnected;
+      bleStateChangeValid = true;
+      bleStateChangeWasConnect = deviceConnected;
+      bleStateChangeAnimTime = now;
+      triggerBleBlink(deviceConnected, now);
+      sndPlay(deviceConnected ? 'BLE_ON' : 'BLE_OFF');
+    });
+
+    document.getElementById('rngBatt').addEventListener('input', (e) => {
+      const prevBatt = batteryPercent;
+      batteryPercent = parseInt(e.target.value, 10);
+      document.getElementById('valBatt').textContent = `${batteryPercent}%`;
+      if (batteryPercent < LOW_BATTERY_PCT && prevBatt >= LOW_BATTERY_PCT) sndPlay('LOW_BATT');
+    });
+    document.getElementById('rngHr').addEventListener('input', (e) => {
+      heartRate = parseInt(e.target.value);
+      document.getElementById('valHr').textContent = `${heartRate} BPM`;
+    });
+    document.getElementById('rngSpo2').addEventListener('input', (e) => {
+      spo2 = parseInt(e.target.value);
+      document.getElementById('valSpo2').textContent = `${spo2}%`;
+    });
+    document.getElementById('rngTemp').addEventListener('input', (e) => {
+      bodyTemp = parseInt(e.target.value) / 10.0;
+      document.getElementById('valTemp').textContent = `${bodyTemp.toFixed(1)} °C`;
+    });
+    document.getElementById('rngVol').addEventListener('input', (e) => {
+      buzzerVolume = parseInt(e.target.value) / 100.0;
+      document.getElementById('valVol').textContent = `${e.target.value}%`;
+    });
+
+    document.getElementById('btnReboot').addEventListener('click', () => {
+      getAudioContext();
+      isBooting = true;
+      bootStartTime = performance.now();
+      sndPlay('STARTUP_SONG');
+    });
+
+    document.getElementById('btnSoundToggle').addEventListener('click', toggleMuteState);
+
+    // Initial audio startup trigger on first user click (avoid clobbering button clicks)
+    window.addEventListener('click', function firstClick(e) {
+      getAudioContext();
+      if (isBooting && !e.target.closest('button')) {
+        sndPlay('STARTUP_SONG');
+      }
+    }, { once: true });
+
+    // Start Main Simulation Loop
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

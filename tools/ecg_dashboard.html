@@ -260,6 +260,12 @@
       border: 1px solid rgba(6, 182, 212, 0.35);
     }
 
+    .mode-btn.active-dual {
+      background: rgba(59, 130, 246, 0.18);
+      color: #60a5fa;
+      border: 1px solid rgba(59, 130, 246, 0.35);
+    }
+
     .mode-btn.active-temp {
       background: rgba(245, 158, 11, 0.18);
       color: #f59e0b;
@@ -959,10 +965,10 @@
       <span
         style="font-size: 0.76rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; margin-left: 6px;">Mode:</span>
       <div class="mode-selector">
-        <button class="mode-btn" id="mode-ecg" title="Stream ECG for selected duration">ECG Stream</button>
-        <button class="mode-btn" id="mode-spo2" title="Stream SpO2 / Pulse for selected duration">SpO2 / Pulse</button>
-        <button class="mode-btn" id="mode-temp" title="Body Temp sensor detached (reconnect when replaced)"
-          style="opacity:0.6;">Temp (Offline)</button>
+        <button class="mode-btn" id="mode-ecg" title="Stream ECG (0x02) for selected duration">ECG Stream</button>
+        <button class="mode-btn" id="mode-spo2" title="Stream SpO2 / Pulse (0x01) for selected duration">SpO2 / Pulse</button>
+        <button class="mode-btn" id="mode-dual" title="Stream ECG + SpO2 simultaneously (0x04)">Dual (ECG+SpO2)</button>
+        <button class="mode-btn" id="mode-temp" title="Measure body temperature via MLX90614 (0x03)">Body Temp</button>
         <button class="mode-btn" id="mode-stop" title="Stop live streaming (0x00)"
           style="background:rgba(239,68,68,0.18); color:#f87171; border-color:rgba(239,68,68,0.4);">⏹ Stop
           Stream</button>
@@ -1647,6 +1653,12 @@
           updateModes('spo2');
           ppgSamples.length = 0;
         });
+        $('mode-dual').addEventListener('click', () => {
+          sendCmd(0x04, selectedDurationSec);
+          updateModes('dual');
+          ecgSamples.length = 0;
+          ppgSamples.length = 0;
+        });
         $('mode-temp').addEventListener('click', () => {
           sendCmd(0x03, 5);
           updateModes('temp');
@@ -1658,7 +1670,7 @@
         });
 
         function updateModes(m) {
-          ['ecg', 'spo2', 'temp'].forEach(x => {
+          ['ecg', 'spo2', 'dual', 'temp'].forEach(x => {
             const el = $('mode-' + x);
             if (el) el.className = 'mode-btn' + (x === m ? ` active-${x}` : '');
           });
@@ -1787,17 +1799,21 @@
 
           $('battery-badge').textContent = `BAT: ${battery}%`;
 
-          // Update Dual Heart Rate Sources
-          if (sysState === 2 && !leadOff && hr > 0) { // In ECG Mode
+          const ecgModeActive = (sysState === 2 || sysState === 4);
+          const spo2ModeActive = (sysState === 1 || sysState === 4);
+
+          // Update Dual Heart Rate Sources independently (supports Dual Mode sysState === 4)
+          if (ecgModeActive && !leadOff && hr > 0) {
             ecgHeartRate = hr;
             $('val-ecg-hr').innerHTML = `${ecgHeartRate} <span class="vital-unit">BPM</span>`;
-          } else if (sysState === 1 && !fingerOff && hr > 0 && spo2 >= 70) { // In SpO2 Mode with finger present
+          }
+          if (spo2ModeActive && !fingerOff && hr > 0 && spo2 >= 70) {
             ppgPulseRate = hr;
             $('val-ppg-hr').innerHTML = `${ppgPulseRate} <span class="vital-unit">BPM</span>`;
-          } else if (sysState === 1 && fingerOff) { // SpO2 mode with NO finger
+          } else if (spo2ModeActive && fingerOff) {
             ppgPulseRate = 0;
             $('val-ppg-hr').innerHTML = `-- <span class="vital-unit">BPM</span>`;
-          } else if (sysState === 1 && !fingerOff && spo2 === 0) {
+          } else if (spo2ModeActive && !fingerOff && spo2 === 0) {
             // Warm-up: firmware discards the first few Maxim windows (insertion
             // transient) before publishing values — hold the last value, don't
             // flash "--".
@@ -1824,7 +1840,7 @@
           }
 
           // SpO2 & Finger Contact Detection
-          if (sysState === 1) { // SpO2 Mode
+          if (spo2ModeActive) { // SpO2 or Dual Mode
             if (!fingerOff && spo2 >= 70) {
               currentSpo2 = spo2;
               $('val-spo2').innerHTML = `${spo2} <span class="vital-unit">%</span>`;
@@ -1870,7 +1886,7 @@
           } else {
             // Other mode: Standby for SpO2
             $('ppg-overlay').classList.remove('hidden');
-            $('ppg-overlay').querySelector('span').textContent = 'Press SpO2 / Pulse (0x01) to start optical sensor';
+            $('ppg-overlay').querySelector('span').textContent = 'Press SpO2 / Pulse (0x01) or Dual (0x04) to start optical sensor';
             $('ppg-status').textContent = 'STANDBY';
             $('ppg-status').style.color = 'var(--text-muted)';
             ppgSamples.length = 0;
@@ -1892,7 +1908,7 @@
             playHeartbeatBeep();
           }
 
-          if (sysState === 1 && !fingerOff && currentSpo2 >= 70) {
+          if (spo2ModeActive && !fingerOff && currentSpo2 >= 70) {
             generatePpgPoint(beatDetected);
           } else {
             ppgSamples.length = 0; // Never draw a fake wave when finger is detached!

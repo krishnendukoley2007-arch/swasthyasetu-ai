@@ -1,4 +1,4 @@
-const CACHE_NAME = 'swasthyasetu-v2';
+const CACHE_NAME = 'swasthyasetu-v3';
 const LOCAL_ASSETS = [
     './',
     './index.html',
@@ -6,11 +6,16 @@ const LOCAL_ASSETS = [
     './script.js',
     './risk-engine.js',
     './corpus.js',
+    './webapp.js',
+    './webapp.css',
+    './firebase-config.js',
     './manifest.json'
 ];
 
 const CDN_ASSETS = [
     'https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap',
+    'https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js',
+    'https://unpkg.com/lenis@1.1.18/dist/lenis.min.js',
     'https://cdn.jsdelivr.net/npm/chart.js',
     'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
     'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'

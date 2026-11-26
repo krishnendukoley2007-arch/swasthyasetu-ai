@@ -1,11 +1,9 @@
-import 'package:flutter/foundation.dart';
 import 'package:swasthyasetu_ai/domain/rules/risk_engine.dart';
 
 /// A predefined clinical scenario for the Virtual Patient Simulator.
 ///
 /// Allows complete testing of triage rules, AI explanations, vernacular audio,
 /// and clinical pathways without physical hardware.
-@immutable
 class ClinicalScenario {
   final String id;
   final String name;

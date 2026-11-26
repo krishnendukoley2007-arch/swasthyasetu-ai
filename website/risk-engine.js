@@ -139,6 +139,9 @@
     sepsis_screen: 'Fever, a fast pulse, and low oxygen together can mean an infection is affecting the whole body. This needs same-day assessment.',
     ecg_irregular: 'An irregular beat-to-beat interval can indicate a rhythm disturbance. A proper ECG is needed to interpret it.',
     ecg_poor_quality: 'The ECG trace was too noisy to analyse. This says nothing about the heart — it means the electrodes need better contact.',
+    glucose_hypoglycemia: 'Estimated blood glucose below 70 mg/dL requires urgent confirmation with a blood glucose meter.',
+    glucose_hyperglycemia_high: 'Estimated blood glucose elevated above 180 mg/dL. Confirm with a blood glucose meter.',
+    glucose_hyperglycemia_critical: 'Estimated blood glucose critically high (250+ mg/dL). Confirm immediately with a blood glucose meter.',
     spo2_not_measured: 'No oxygen reading was captured. Re-seat the finger sensor and repeat the measurement before relying on this screening.',
     respiratory_symptoms: 'Breathing symptoms alongside abnormal vitals raise the concern for a chest infection.',
     red_flag_symptoms: 'Certain symptoms are treated as danger signs on their own and warrant assessment even when vitals look normal.',
@@ -233,6 +236,20 @@
       } else if (sample.rrIntervalMs > 0 && !sample.rPeakDetected) {
         add('ecg_irregular', Sev.WARNING, 20, 'Irregular rhythm detected',
           'The beat-to-beat interval was inconsistent. This is a screening signal only and needs a proper ECG to interpret.');
+      }
+    }
+
+    /* Glucose (unvalidated trend estimate) */
+    if (sample.estimatedGlucose > 0) {
+      if (sample.estimatedGlucose < 70) {
+        add('glucose_hypoglycemia', Sev.CRITICAL, 30, 'Estimated blood glucose low (Hypoglycemia)',
+          `Estimated ${sample.estimatedGlucose} mg/dL, below the 70 mg/dL safety threshold. Confirm with a blood test.`);
+      } else if (sample.estimatedGlucose >= 250) {
+        add('glucose_hyperglycemia_critical', Sev.CRITICAL, 30, 'Estimated blood glucose critically high',
+          `Estimated ${sample.estimatedGlucose} mg/dL, at or above 250 mg/dL. Confirm with a blood glucose meter.`);
+      } else if (sample.estimatedGlucose >= 180) {
+        add('glucose_hyperglycemia_high', Sev.WARNING, 15, 'Estimated blood glucose elevated',
+          `Estimated ${sample.estimatedGlucose} mg/dL, above the expected 140 mg/dL upper normal limit.`);
       }
     }
 

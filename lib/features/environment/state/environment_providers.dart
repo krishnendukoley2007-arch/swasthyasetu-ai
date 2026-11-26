@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:swasthyasetu_ai/core/providers/providers.dart';
 import 'package:swasthyasetu_ai/core/services/environment_service.dart';
@@ -112,6 +113,13 @@ final environmentAdvisoriesProvider =
     });
 
 /// The offline disaster guides bundled with the app.
+Future<List<DisasterAdvisory>> loadDisasterAdvisories() async {
+  final raw = await rootBundle.loadString(
+    'assets/guidelines/disaster_advisories.json',
+  );
+  return parseDisasterAdvisoriesJson(raw);
+}
+
 final disasterAdvisoriesProvider = FutureProvider<List<DisasterAdvisory>>(
   (ref) => loadDisasterAdvisories(),
 );
