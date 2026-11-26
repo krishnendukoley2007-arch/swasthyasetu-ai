@@ -568,4 +568,81 @@ void main() {
       expect(cleared.detail, isNot(contains('dropped')));
     });
   });
+
+  group('BleProtocol.parseStatus', () {
+    List<int> statusFrame({
+      int type = BleProtocol.frameStatus,
+      int version = 1,
+      int tempCentiC = 2945,
+      int pressTenthsHpa = 10114,
+      int humidity = 64,
+      int baroDeltaCentiHpa = -350,
+      int sensorMask = 0x0F,
+      int dualConcordance = 1,
+      int ppgSqi = 88,
+      int ecgHr = 72,
+      int spo2Hr = 74,
+    }) {
+      final bytes = Uint8List(BleProtocol.statusFrameLength);
+      final data = ByteData.sublistView(bytes);
+      bytes[0] = type;
+      bytes[1] = version;
+      data.setInt16(2, tempCentiC, Endian.little);
+      data.setUint16(4, pressTenthsHpa, Endian.little);
+      bytes[6] = humidity;
+      data.setInt16(7, baroDeltaCentiHpa, Endian.little);
+      bytes[9] = sensorMask;
+      bytes[10] = dualConcordance;
+      bytes[11] = ppgSqi;
+      data.setUint16(12, ecgHr, Endian.little);
+      data.setUint16(14, spo2Hr, Endian.little);
+      return bytes;
+    }
+
+    test('decodes auxiliary environment, IMU, charger, and dual HR fields', () {
+      final parsed = BleProtocol.parseStatus(statusFrame());
+      expect(parsed, isNotNull);
+      expect(parsed!.envTempC, closeTo(29.45, 0.001));
+      expect(parsed.pressureHpa, closeTo(1011.4, 0.05));
+      expect(parsed.humidityPercent, 64);
+      expect(parsed.baroDelta3hHpa, closeTo(-3.5, 0.001));
+      expect(parsed.mlxFound, isTrue);
+      expect(parsed.maxFound, isTrue);
+      expect(parsed.bmeFound, isTrue);
+      expect(parsed.mpuFound, isTrue);
+      expect(parsed.fallLatched, isFalse);
+      expect(parsed.chargerLocked, isFalse);
+      expect(parsed.dualConcordanceLabel, 'CONCORDANT');
+      expect(parsed.ppgSqi, 88);
+      expect(parsed.ecgHrBpm, 72);
+      expect(parsed.spo2HrBpm, 74);
+    });
+
+    test('maps unavailable sentinels cleanly to null instead of zeros', () {
+      final parsed = BleProtocol.parseStatus(
+        statusFrame(
+          tempCentiC: -32768,
+          pressTenthsHpa: 0,
+          humidity: 0xFF,
+          baroDeltaCentiHpa: -32768,
+          sensorMask: 0x30,
+          dualConcordance: 4,
+        ),
+      );
+      expect(parsed, isNotNull);
+      expect(parsed!.envTempC, isNull);
+      expect(parsed.pressureHpa, isNull);
+      expect(parsed.humidityPercent, isNull);
+      expect(parsed.baroDelta3hHpa, isNull);
+      expect(parsed.fallLatched, isTrue);
+      expect(parsed.chargerLocked, isTrue);
+      expect(parsed.dualConcordanceLabel, 'PHYSIOLOGICAL_DIVERGENCE');
+    });
+
+    test('rejects short or unsupported status frames', () {
+      expect(BleProtocol.parseStatus(const [0x03, 0x01]), isNull);
+      expect(BleProtocol.parseStatus(statusFrame(version: 2)), isNull);
+      expect(BleProtocol.parseStatus(statusFrame(type: 0x01)), isNull);
+    });
+  });
 }

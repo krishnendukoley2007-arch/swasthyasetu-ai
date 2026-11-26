@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:swasthyasetu_ai/core/constants/app_constants.dart';
 import 'package:swasthyasetu_ai/core/services/ble_protocol.dart';
@@ -270,20 +272,24 @@ class BleService {
   final _stateController = StreamController<BleLinkState>.broadcast();
   final _telemetryController = StreamController<TelemetryFrame>.broadcast();
   final _ecgController = StreamController<EcgFrame>.broadcast();
+  final _statusController = StreamController<StatusFrame>.broadcast();
   final _candidatesController =
       StreamController<List<BleCandidate>>.broadcast();
 
   BleLinkState _state = const BleLinkState();
+  StatusFrame? _latestStatus;
 
   BluetoothDevice? _device;
   BluetoothCharacteristic? _vitalsChar;
   BluetoothCharacteristic? _ecgChar;
   BluetoothCharacteristic? _controlChar;
+  BluetoothCharacteristic? _statusChar;
 
   StreamSubscription<List<ScanResult>>? _scanSub;
   StreamSubscription<BluetoothConnectionState>? _connectionSub;
   StreamSubscription<List<int>>? _vitalsSub;
   StreamSubscription<List<int>>? _ecgSub;
+  StreamSubscription<List<int>>? _statusSub;
 
   Timer? _retryTimer;
   Timer? _retryTicker;
@@ -302,9 +308,11 @@ class BleService {
   bool _capturing = false;
 
   BleLinkState get state => _state;
+  StatusFrame? get latestStatus => _latestStatus;
   Stream<BleLinkState> get states => _stateController.stream;
   Stream<TelemetryFrame> get telemetry => _telemetryController.stream;
   Stream<EcgFrame> get ecg => _ecgController.stream;
+  Stream<StatusFrame> get statusStream => _statusController.stream;
   Stream<List<BleCandidate>> get candidates => _candidatesController.stream;
 
   /// Every ECG sample captured since [beginCapture], across any number of
@@ -537,6 +545,14 @@ class BleService {
 
       await device.connect(timeout: const Duration(seconds: 20));
 
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          await device.requestMtu(247);
+        } catch (_) {
+          // Non-fatal: 20-byte v1 frames still fit inside default 23-byte ATT MTU.
+        }
+      }
+
       // Watch for the link dropping from here on, not earlier: a failure during
       // connect() is reported by the throw, and a listener attached before the
       // connection exists would fire a spurious reconnect on the first
@@ -568,6 +584,7 @@ class BleService {
       _vitalsChar = charFor(AppConstants.liveVitalsCharUuid);
       _ecgChar = charFor(AppConstants.ecgStreamCharUuid);
       _controlChar = charFor(AppConstants.controlCharUuid);
+      _statusChar = charFor(AppConstants.statusCharUuid);
 
       if (_vitalsChar == null) {
         throw const _HandshakeFailure(
@@ -589,6 +606,20 @@ class BleService {
       if (_ecgChar != null) {
         await _ecgChar!.setNotifyValue(true);
         _ecgSub = _ecgChar!.onValueReceived.listen(_onEcgFrame);
+      }
+
+      if (_statusChar != null) {
+        if (_statusChar!.properties.notify) {
+          await _statusChar!.setNotifyValue(true);
+          _statusSub = _statusChar!.onValueReceived.listen(_onStatusFrame);
+        }
+        if (_statusChar!.properties.read) {
+          try {
+            _onStatusFrame(await _statusChar!.read());
+          } catch (_) {
+            // Optional channel read on initial connect.
+          }
+        }
       }
 
       if (_controlChar != null) {
@@ -816,6 +847,13 @@ class BleService {
     if (!_ecgController.isClosed) _ecgController.add(frame);
   }
 
+  void _onStatusFrame(List<int> bytes) {
+    final frame = BleProtocol.parseStatus(bytes);
+    if (frame == null) return;
+    _latestStatus = frame;
+    if (!_statusController.isClosed) _statusController.add(frame);
+  }
+
   // ──────────────────────────────── Teardown ────────────────────────────────
 
   void _teardownNotifications() {
@@ -823,6 +861,8 @@ class BleService {
     _vitalsSub = null;
     _ecgSub?.cancel();
     _ecgSub = null;
+    _statusSub?.cancel();
+    _statusSub = null;
   }
 
   Future<void> _teardownLink() async {
@@ -830,6 +870,8 @@ class BleService {
     _vitalsChar = null;
     _ecgChar = null;
     _controlChar = null;
+    _statusChar = null;
+    _latestStatus = null;
   }
 
   Future<void> _stopScanQuietly() async {
@@ -863,6 +905,7 @@ class BleService {
     await _stateController.close();
     await _telemetryController.close();
     await _ecgController.close();
+    await _statusController.close();
     await _candidatesController.close();
   }
 }

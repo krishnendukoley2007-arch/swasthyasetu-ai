@@ -21,6 +21,10 @@ class BleProtocol {
   /// Frame type markers, byte 0 of every notification.
   static const int frameTelemetry = 0x01;
   static const int frameEcg = 0x02;
+  static const int frameStatus = 0x03;
+
+  /// Fixed width of auxiliary environment/IMU/concordance status frames.
+  static const int statusFrameLength = 16;
 
   /// Protocol revisions this build can decode. Byte 1 of every frame.
   ///
@@ -237,6 +241,94 @@ class BleProtocol {
     durationSec & 0xFF,
     (durationSec >> 8) & 0xFF,
   ];
+
+  /// Decode an auxiliary status notification from `6e400006-...`.
+  ///
+  /// ```text
+  ///  0      uint8   frame type == 0x03
+  ///  1      uint8   protocol version
+  ///  2..3   int16   ambient temp x100 C (-32768 = unavailable)
+  ///  4..5   uint16  pressure x10 hPa (0 = unavailable)
+  ///  6      uint8   humidity % (255 = unavailable)
+  ///  7..8   int16   3h barometric delta x100 hPa (-32768 = unavailable)
+  ///  9      uint8   sensor mask (mlx, max, bme, mpu, fallLatched, chargerLock)
+  ///  10     uint8   dual HR concordance code (0..4)
+  ///  11     uint8   PPG signal quality (0..100)
+  ///  12..13 uint16  ECG HR (bpm)
+  ///  14..15 uint16  SpO2 PPG HR (bpm)
+  /// ```
+  static StatusFrame? parseStatus(List<int> bytes) {
+    if (bytes.length < statusFrameLength) return null;
+    if (bytes[0] != frameStatus) return null;
+    if (!isSupportedProtocol(bytes[1])) return null;
+
+    final data = ByteData.sublistView(Uint8List.fromList(bytes));
+    final tempRaw = data.getInt16(2, Endian.little);
+    final pressRaw = data.getUint16(4, Endian.little);
+    final humRaw = bytes[6];
+    final deltaRaw = data.getInt16(7, Endian.little);
+    final mask = bytes[9];
+
+    return StatusFrame(
+      envTempC: tempRaw == -32768 ? null : tempRaw / 100.0,
+      pressureHpa: pressRaw == 0 ? null : pressRaw / 10.0,
+      humidityPercent: humRaw > 100 ? null : humRaw,
+      baroDelta3hHpa: deltaRaw == -32768 ? null : deltaRaw / 100.0,
+      mlxFound: mask & 0x01 != 0,
+      maxFound: mask & 0x02 != 0,
+      bmeFound: mask & 0x04 != 0,
+      mpuFound: mask & 0x08 != 0,
+      fallLatched: mask & 0x10 != 0,
+      chargerLocked: mask & 0x20 != 0,
+      dualConcordanceCode: bytes[10],
+      ppgSqi: bytes[11].clamp(0, 100),
+      ecgHrBpm: data.getUint16(12, Endian.little),
+      spo2HrBpm: data.getUint16(14, Endian.little),
+    );
+  }
+}
+
+/// Decoded auxiliary environment, sensor presence, and dual-rate concordance status.
+class StatusFrame {
+  final double? envTempC;
+  final double? pressureHpa;
+  final int? humidityPercent;
+  final double? baroDelta3hHpa;
+  final bool mlxFound;
+  final bool maxFound;
+  final bool bmeFound;
+  final bool mpuFound;
+  final bool fallLatched;
+  final bool chargerLocked;
+  final int dualConcordanceCode;
+  final int ppgSqi;
+  final int ecgHrBpm;
+  final int spo2HrBpm;
+
+  const StatusFrame({
+    this.envTempC,
+    this.pressureHpa,
+    this.humidityPercent,
+    this.baroDelta3hHpa,
+    required this.mlxFound,
+    required this.maxFound,
+    required this.bmeFound,
+    required this.mpuFound,
+    required this.fallLatched,
+    required this.chargerLocked,
+    required this.dualConcordanceCode,
+    required this.ppgSqi,
+    required this.ecgHrBpm,
+    required this.spo2HrBpm,
+  });
+
+  String get dualConcordanceLabel => switch (dualConcordanceCode) {
+    1 => 'CONCORDANT',
+    2 => 'ELECTRICAL_NOISE',
+    3 => 'OPTICAL_NOISE',
+    4 => 'PHYSIOLOGICAL_DIVERGENCE',
+    _ => 'INSUFFICIENT_DATA',
+  };
 }
 
 /// One decoded live-vitals frame: the reading, plus the sensor-state bits that

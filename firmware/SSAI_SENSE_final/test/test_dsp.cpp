@@ -253,6 +253,91 @@ void test_dual_rate_cross_verification() {
     TEST_ASSERT_EQUAL(DUAL_INSUFFICIENT_DATA, res5);
 }
 
+void test_fall_detector_freefall_impact_and_refractory() {
+    FallDetectorPure fd;
+    fd.reset();
+
+    // 1. Single bump without prior free-fall must NOT trigger a fall
+    TEST_ASSERT_FALSE(fd.feedSample(9.81f, 0));
+    TEST_ASSERT_FALSE(fd.feedSample(32.0f, 40));
+    TEST_ASSERT_FALSE(fd.isFallLatched(50));
+
+    // 2. Brief <80ms drop followed by impact must NOT trigger (jolt)
+    TEST_ASSERT_FALSE(fd.feedSample(1.5f, 200));
+    TEST_ASSERT_FALSE(fd.feedSample(10.0f, 240));
+    TEST_ASSERT_FALSE(fd.feedSample(30.0f, 260));
+
+    // 3. Real fall: >=80ms free-fall (<4.0) then >=26.0 impact inside 1200ms
+    TEST_ASSERT_FALSE(fd.feedSample(2.0f, 1000));
+    TEST_ASSERT_FALSE(fd.feedSample(1.8f, 1060));
+    TEST_ASSERT_FALSE(fd.feedSample(6.5f, 1100)); // fell 100ms (>=80ms)
+    TEST_ASSERT_TRUE(fd.feedSample(29.4f, 1250)); // 3g landing!
+    TEST_ASSERT_TRUE(fd.isFallLatched(5000));
+
+    // 4. Refractory cooldown (20s): second collapse+impact at 5s must be suppressed
+    TEST_ASSERT_FALSE(fd.feedSample(1.5f, 5200));
+    TEST_ASSERT_FALSE(fd.feedSample(10.0f, 5350));
+    TEST_ASSERT_FALSE(fd.feedSample(32.0f, 5400));
+
+    // 5. Latch clears after 30s
+    TEST_ASSERT_FALSE(fd.isFallLatched(32000));
+}
+
+void test_bme280_bosch_compensation_reference_vector() {
+    // Official Bosch BME280 datasheet Table 17 / Sec 4.2.3 verification vector
+    Bme280Calib cal = {};
+    cal.dig_T1 = 27504; cal.dig_T2 = 26435; cal.dig_T3 = -1000;
+    cal.dig_P1 = 36477; cal.dig_P2 = -10685; cal.dig_P3 = 3024;
+    cal.dig_P4 = 2855;  cal.dig_P5 = 140;    cal.dig_P6 = -7;
+    cal.dig_P7 = 15500; cal.dig_P8 = -14600; cal.dig_P9 = 6000;
+    cal.dig_H1 = 75;    cal.dig_H2 = 374;    cal.dig_H3 = 0;
+    cal.dig_H4 = 298;   cal.dig_H5 = 50;     cal.dig_H6 = 30;
+    cal.hasHumidity = true;
+
+    Bme280Reading r = compensateBme280(cal, 519888, 415148, 25000);
+    TEST_ASSERT_TRUE(r.valid);
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 25.08f, r.tempC);
+    TEST_ASSERT_FLOAT_WITHIN(0.50f, 1006.53f, r.pressureHpa);
+    TEST_ASSERT_TRUE(r.humidityPct >= 0.0f && r.humidityPct <= 100.0f);
+}
+
+void test_baro_history_honesty_and_delta() {
+    BaroHistoryPure hist;
+    hist.reset();
+    hist.addSample(1013.0f, 0);
+    // Warmup (<15 min) must return NaN rather than fabricating 0 or fake drop
+    TEST_ASSERT_TRUE(isnan(hist.delta3hHpa(60000)));
+    hist.addSample(1012.0f, 300000); // 5 min
+    TEST_ASSERT_TRUE(isnan(hist.delta3hHpa(300000)));
+    hist.addSample(1011.0f, 600000); // 10 min
+    TEST_ASSERT_TRUE(isnan(hist.delta3hHpa(600000)));
+    hist.addSample(1009.5f, 900000); // 15 min -> real -3.5 hPa change!
+    float d = hist.delta3hHpa(900000);
+    TEST_ASSERT_FALSE(isnan(d));
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, -3.5f, d);
+}
+
+void test_ble_frame_packers() {
+    uint8_t ecgSamples[16] = {1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
+    uint8_t ecgFrame[20] = {0};
+    packEcgFrame(ecgFrame, 1, 0x1234, ecgSamples);
+    TEST_ASSERT_EQUAL_UINT8(0x02, ecgFrame[0]);
+    TEST_ASSERT_EQUAL_UINT8(0x01, ecgFrame[1]);
+    TEST_ASSERT_EQUAL_UINT8(0x34, ecgFrame[2]);
+    TEST_ASSERT_EQUAL_UINT8(0x12, ecgFrame[3]);
+
+    uint8_t st[16] = {0};
+    packStatusFrame(st, 1, 29.50f, 1011.4f, 64.0f, NAN, 0x0F, 1, 88, 72, 73);
+    TEST_ASSERT_EQUAL_UINT8(0x03, st[0]);
+    TEST_ASSERT_EQUAL_UINT8(1, st[1]);
+    TEST_ASSERT_EQUAL_UINT8(64, st[6]);
+    TEST_ASSERT_EQUAL_UINT8(0x00, st[7]); // INT16_MIN low byte
+    TEST_ASSERT_EQUAL_UINT8(0x80, st[8]); // INT16_MIN high byte (unmeasured baro delta)
+    TEST_ASSERT_EQUAL_UINT8(0x0F, st[9]);
+    TEST_ASSERT_EQUAL_UINT8(72, st[12]);
+    TEST_ASSERT_EQUAL_UINT8(73, st[14]);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_rpeak_detects_60bpm_train);
@@ -267,5 +352,9 @@ int main() {
     RUN_TEST(test_ecg_sqi_clean_vs_noisy_vs_leadoff);
     RUN_TEST(test_ppg_sqi_perfusion_and_finger_off);
     RUN_TEST(test_dual_rate_cross_verification);
+    RUN_TEST(test_fall_detector_freefall_impact_and_refractory);
+    RUN_TEST(test_bme280_bosch_compensation_reference_vector);
+    RUN_TEST(test_baro_history_honesty_and_delta);
+    RUN_TEST(test_ble_frame_packers);
     return UNITY_END();
 }

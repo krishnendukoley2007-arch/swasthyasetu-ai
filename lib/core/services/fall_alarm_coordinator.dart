@@ -4,8 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:swasthyasetu_ai/core/providers/providers.dart';
 import 'package:swasthyasetu_ai/core/routing/app_router.dart';
+import 'package:swasthyasetu_ai/core/services/ble_protocol.dart';
+import 'package:swasthyasetu_ai/core/services/ble_service.dart';
 import 'package:swasthyasetu_ai/core/services/fall_detection_service.dart';
 import 'package:swasthyasetu_ai/data/repositories/emergency_repository.dart';
+import 'package:swasthyasetu_ai/features/environment/state/environment_providers.dart';
 
 /// Keeps the accelerometer running exactly as long as the worker asked it to,
 /// and turns a detection into a cancellable SOS.
@@ -29,6 +32,10 @@ class FallAlarmListener extends ConsumerStatefulWidget {
 
 class _FallAlarmListenerState extends ConsumerState<FallAlarmListener> {
   StreamSubscription<FallEvent>? _sub;
+  StreamSubscription<TelemetryFrame>? _bleTelemetrySub;
+  StreamSubscription<StatusFrame>? _bleStatusSub;
+  bool _lastBleFallFlag = false;
+  bool _bleSetBaroDelta = false;
 
   /// Held directly rather than read from `ref` in [dispose]. Riverpod forbids
   /// touching `ref` once the element is unmounted, and the sensor still has to
@@ -46,17 +53,44 @@ class _FallAlarmListenerState extends ConsumerState<FallAlarmListener> {
     // After the first frame: reading a provider during initState races the
     // bootstrap that loads the persisted setting.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _applySetting(ref.read(settingsProvider).fallDetection);
+      if (!mounted) return;
+      _applySetting(ref.read(settingsProvider).fallDetection);
+      final ble = ref.read(bleServiceProvider);
+      _bleTelemetrySub = ble.telemetry.listen(_onBleTelemetry);
+      _bleStatusSub = ble.statusStream.listen(_onBleStatus);
     });
   }
 
   @override
   void dispose() {
     _sub?.cancel();
+    _bleTelemetrySub?.cancel();
+    _bleStatusSub?.cancel();
     // The service is owned by the provider container, so it is stopped rather
     // than disposed here — another listener may legitimately outlive this one.
     _service?.stop();
     super.dispose();
+  }
+
+  void _onBleTelemetry(TelemetryFrame frame) {
+    final fellNow = frame.fallDetected;
+    final risingEdge = fellNow && !_lastBleFallFlag;
+    _lastBleFallFlag = fellNow;
+    if (risingEdge) {
+      _triggerFallSos();
+    }
+  }
+
+  void _onBleStatus(StatusFrame frame) {
+    if (!mounted) return;
+    if (frame.baroDelta3hHpa != null) {
+      ref.read(barometricDeltaHpaProvider.notifier).state =
+          frame.baroDelta3hHpa;
+      _bleSetBaroDelta = true;
+    } else if (_bleSetBaroDelta) {
+      ref.read(barometricDeltaHpaProvider.notifier).state = null;
+      _bleSetBaroDelta = false;
+    }
   }
 
   Future<void> _applySetting(bool enabled) async {
@@ -79,10 +113,10 @@ class _FallAlarmListenerState extends ConsumerState<FallAlarmListener> {
       // above the router would appear over whatever screen happened to be open.
       return;
     }
-    _sub ??= service.detections.listen(_onFall);
+    _sub ??= service.detections.listen((_) => _triggerFallSos());
   }
 
-  void _onFall(FallEvent event) {
+  void _triggerFallSos() {
     if (_alarmOpen) return;
     if (!ref.read(settingsProvider).fallDetection) return;
 
@@ -109,6 +143,11 @@ class _FallAlarmListenerState extends ConsumerState<FallAlarmListener> {
       settingsProvider.select((s) => s.fallDetection),
       (_, enabled) => _applySetting(enabled),
     );
+    ref.listen<BleLinkState>(bleLinkProvider, (_, next) {
+      if (!next.isLive) {
+        _lastBleFallFlag = false;
+      }
+    });
     return widget.child;
   }
 }

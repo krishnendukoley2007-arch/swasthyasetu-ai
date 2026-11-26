@@ -183,6 +183,7 @@ void detectRPeak(double y_n, unsigned long t_n) {
   // If no beats for 3.5 seconds, reset smoothed rate
   if (last_peak_time > 0 && (t_n - last_peak_time > 3500)) {
     ecg_smoothed_hr = 0.0;
+    ecg_hr = 0;
     current_hr = 0;
   }
   if (t_n - last_peak_time > 1500) {
@@ -202,6 +203,7 @@ void resetEcgDsp() {
   last_x = slope_n_1 = slope_n = 0.0;
   last_peak_time = 0;
   ecg_smoothed_hr = 0.0;
+  ecg_hr = 0;
   last_peak_amp = 0.0;
   ecgConditioningInit();
 }
@@ -616,4 +618,313 @@ static inline DualRateConcordance verifyDualHeartRate(uint16_t ecg_hr, uint16_t 
     return DUAL_CONCORDANT;
 
   return (ecg_sqi >= ppg_sqi) ? DUAL_OPTICAL_NOISE : DUAL_ELECTRICAL_NOISE;
+}
+
+// ------------------------------------------------------------------
+// MPU6050 3-Phase Fall State Machine (matches fall_detection_service.dart)
+// ------------------------------------------------------------------
+enum FallPhasePure {
+  FALL_PHASE_IDLE = 0,
+  FALL_PHASE_FREE_FALL = 1,
+  FALL_PHASE_AWAITING_IMPACT = 2
+};
+
+static inline float accelMagnitudeMs2(int16_t rx, int16_t ry, int16_t rz,
+                                      float lsbPerG = 4096.0f) {
+  float gx = (float)rx / lsbPerG;
+  float gy = (float)ry / lsbPerG;
+  float gz = (float)rz / lsbPerG;
+  return sqrtf(gx * gx + gy * gy + gz * gz) * 9.80665f;
+}
+
+struct FallDetectorPure {
+  float freeFallThreshold = 4.0f;  // m/s^2 (< ~0.41 g)
+  float impactThreshold = 26.0f;   // m/s^2 (> ~2.65 g)
+  uint32_t minFreeFallMs = 80;
+  uint32_t impactWindowMs = 1200;
+  uint32_t refractoryMs = 20000;
+  uint32_t latchMs = 30000;
+
+  FallPhasePure phase = FALL_PHASE_IDLE;
+  uint32_t freeFallStartMs = 0;
+  uint32_t freeFallEndMs = 0;
+  bool hasDetection = false;
+  uint32_t lastDetectionMs = 0;
+  float peakMagnitudeMs2 = 0.0f;
+
+  void reset() {
+    phase = FALL_PHASE_IDLE;
+    freeFallStartMs = 0;
+    freeFallEndMs = 0;
+    hasDetection = false;
+    lastDetectionMs = 0;
+    peakMagnitudeMs2 = 0.0f;
+  }
+
+  bool isFallLatched(uint32_t nowMs) const {
+    return hasDetection && ((uint32_t)(nowMs - lastDetectionMs) < latchMs);
+  }
+
+  bool feedSample(float magMs2, uint32_t nowMs) {
+    if (hasDetection && ((uint32_t)(nowMs - lastDetectionMs) < refractoryMs)) {
+      return false;
+    }
+
+    switch (phase) {
+    case FALL_PHASE_IDLE:
+      if (magMs2 < freeFallThreshold) {
+        phase = FALL_PHASE_FREE_FALL;
+        freeFallStartMs = nowMs;
+        peakMagnitudeMs2 = magMs2;
+      }
+      break;
+
+    case FALL_PHASE_FREE_FALL:
+      if (magMs2 > peakMagnitudeMs2)
+        peakMagnitudeMs2 = magMs2;
+      if (magMs2 >= freeFallThreshold) {
+        if ((uint32_t)(nowMs - freeFallStartMs) >= minFreeFallMs) {
+          phase = FALL_PHASE_AWAITING_IMPACT;
+          freeFallEndMs = nowMs;
+        } else {
+          phase = FALL_PHASE_IDLE;
+          freeFallStartMs = 0;
+          freeFallEndMs = 0;
+        }
+      }
+      break;
+
+    case FALL_PHASE_AWAITING_IMPACT:
+      if (magMs2 > peakMagnitudeMs2)
+        peakMagnitudeMs2 = magMs2;
+      if ((uint32_t)(nowMs - freeFallEndMs) > impactWindowMs) {
+        phase = FALL_PHASE_IDLE;
+        freeFallStartMs = 0;
+        freeFallEndMs = 0;
+        return false;
+      }
+      if (magMs2 >= impactThreshold) {
+        hasDetection = true;
+        lastDetectionMs = nowMs;
+        phase = FALL_PHASE_IDLE;
+        freeFallStartMs = 0;
+        freeFallEndMs = 0;
+        return true;
+      }
+      break;
+    }
+    return false;
+  }
+};
+
+// ------------------------------------------------------------------
+// Bosch BME280 / BMP280 Official Fixed-Point Compensation + 3h Baro Trend
+// ------------------------------------------------------------------
+struct Bme280Calib {
+  uint16_t dig_T1;
+  int16_t dig_T2;
+  int16_t dig_T3;
+  uint16_t dig_P1;
+  int16_t dig_P2;
+  int16_t dig_P3;
+  int16_t dig_P4;
+  int16_t dig_P5;
+  int16_t dig_P6;
+  int16_t dig_P7;
+  int16_t dig_P8;
+  int16_t dig_P9;
+  uint8_t dig_H1;
+  int16_t dig_H2;
+  uint8_t dig_H3;
+  int16_t dig_H4;
+  int16_t dig_H5;
+  int8_t dig_H6;
+  bool hasHumidity;
+};
+
+struct Bme280Reading {
+  float tempC;
+  float pressureHpa;
+  float humidityPct; // -1.0f if BMP280 (no humidity)
+  bool valid;
+  bool hasHumidity;
+};
+
+static inline Bme280Reading compensateBme280(const Bme280Calib &c,
+                                             int32_t adc_T, int32_t adc_P,
+                                             int32_t adc_H) {
+  Bme280Reading out = {0.0f, 0.0f, -1.0f, false, c.hasHumidity};
+  if (adc_T == 0x80000 || adc_P == 0x80000 || c.dig_T1 == 0 || c.dig_P1 == 0)
+    return out;
+
+  // Step A: Temperature (0.01 C resolution)
+  int32_t v1 = ((((adc_T >> 3) - ((int32_t)c.dig_T1 << 1))) *
+                ((int32_t)c.dig_T2)) >>
+               11;
+  int32_t v2 = (((((adc_T >> 4) - ((int32_t)c.dig_T1)) *
+                  ((adc_T >> 4) - ((int32_t)c.dig_T1))) >>
+                 12) *
+                ((int32_t)c.dig_T3)) >>
+               14;
+  int32_t t_fine = v1 + v2;
+  int32_t T_x100 = (t_fine * 5 + 128) >> 8;
+  out.tempC = (float)T_x100 / 100.0f;
+
+  // Step B: Pressure (Q24.8 Pa)
+  int64_t p1 = ((int64_t)t_fine) - 128000;
+  int64_t p2 = p1 * p1 * (int64_t)c.dig_P6;
+  p2 = p2 + ((p1 * (int64_t)c.dig_P5) << 17);
+  p2 = p2 + (((int64_t)c.dig_P4) << 35);
+  p1 = ((p1 * p1 * (int64_t)c.dig_P3) >> 8) + ((p1 * (int64_t)c.dig_P2) << 12);
+  p1 = (((((int64_t)1) << 47) + p1)) * ((int64_t)c.dig_P1) >> 33;
+  if (p1 == 0)
+    return out;
+
+  int64_t p_val = 1048576 - adc_P;
+  p_val = (((p_val << 31) - p2) * 3125) / p1;
+  p1 = (((int64_t)c.dig_P9) * (p_val >> 13) * (p_val >> 13)) >> 25;
+  p2 = (((int64_t)c.dig_P8) * p_val) >> 19;
+  p_val = ((p_val + p1 + p2) >> 8) + (((int64_t)c.dig_P7) << 4);
+  if (p_val <= 0)
+    return out;
+  out.pressureHpa = ((float)(uint32_t)p_val / 256.0f) / 100.0f;
+
+  // Step C: Humidity (%RH in Q22.10) when BME280
+  if (c.hasHumidity && adc_H != 0x8000) {
+    int32_t vh = (t_fine - ((int32_t)76800));
+    vh = (((((adc_H << 14) - (((int32_t)c.dig_H4) << 20) -
+             (((int32_t)c.dig_H5) * vh)) +
+            ((int32_t)16384)) >>
+           15) *
+          (((((((vh * ((int32_t)c.dig_H6)) >> 10) *
+               (((vh * ((int32_t)c.dig_H3)) >> 11) + ((int32_t)32768))) >>
+              10) +
+             ((int32_t)2097152)) *
+                ((int32_t)c.dig_H2) +
+            8192) >>
+           14));
+    vh = (vh - (((((vh >> 15) * (vh >> 15)) >> 7) * ((int32_t)c.dig_H1)) >> 4));
+    if (vh < 0)
+      vh = 0;
+    if (vh > 419430400)
+      vh = 419430400;
+    out.humidityPct = (float)((uint32_t)(vh >> 12)) / 1024.0f;
+  }
+
+  out.valid = true;
+  return out;
+}
+
+#define BARO_HISTORY_SLOTS 36          // 36 * 5 min = 3 hours
+#define BARO_SAMPLE_INTERVAL_MS 300000UL
+#define BARO_MIN_SPAN_MS 900000UL      // require >= 15 min real observation
+#define BARO_WINDOW_MS 10800000UL      // 3 hours
+
+struct BaroHistoryPure {
+  float pressureHpa[BARO_HISTORY_SLOTS] = {0.0f};
+  uint32_t timestampsMs[BARO_HISTORY_SLOTS] = {0};
+  uint8_t head = 0;
+  uint8_t count = 0;
+  uint32_t lastSampleMs = 0;
+
+  void reset() {
+    head = 0;
+    count = 0;
+    lastSampleMs = 0;
+  }
+
+  void addSample(float pHpa, uint32_t nowMs) {
+    if (!(pHpa >= 300.0f && pHpa <= 1100.0f))
+      return;
+    if (count > 0 && (uint32_t)(nowMs - lastSampleMs) < BARO_SAMPLE_INTERVAL_MS)
+      return;
+    pressureHpa[head] = pHpa;
+    timestampsMs[head] = nowMs;
+    head = (head + 1) % BARO_HISTORY_SLOTS;
+    if (count < BARO_HISTORY_SLOTS)
+      count++;
+    lastSampleMs = nowMs;
+  }
+
+  // Returns NaN until >= 15 minutes of observed barometric trend exists.
+  float delta3hHpa(uint32_t nowMs) const {
+    if (count < 2)
+      return NAN;
+    uint8_t newestIdx = (head + BARO_HISTORY_SLOTS - 1) % BARO_HISTORY_SLOTS;
+    float latest = pressureHpa[newestIdx];
+    uint32_t latestTs = timestampsMs[newestIdx];
+
+    int oldestValidIdx = -1;
+    uint32_t oldestAge = 0;
+    for (uint8_t i = 0; i < count; i++) {
+      uint8_t idx =
+          (head + BARO_HISTORY_SLOTS - 1 - i) % BARO_HISTORY_SLOTS;
+      uint32_t age = (uint32_t)(latestTs - timestampsMs[idx]);
+      if (age <= BARO_WINDOW_MS && age >= oldestAge) {
+        oldestAge = age;
+        oldestValidIdx = idx;
+      }
+    }
+    if (oldestValidIdx < 0 || oldestAge < BARO_MIN_SPAN_MS)
+      return NAN;
+    (void)nowMs;
+    return latest - pressureHpa[oldestValidIdx];
+  }
+};
+
+// ------------------------------------------------------------------
+// BLE Frame Packers (v1 wire contracts verified in unit tests)
+// ------------------------------------------------------------------
+static inline void packEcgFrame(uint8_t outFrame[20], uint8_t protoVer,
+                                uint16_t seq, const uint8_t samples16[16]) {
+  outFrame[0] = 0x02;
+  outFrame[1] = protoVer;
+  outFrame[2] = (uint8_t)(seq & 0xFF);
+  outFrame[3] = (uint8_t)((seq >> 8) & 0xFF);
+  for (int i = 0; i < 16; i++)
+    outFrame[4 + i] = samples16[i];
+}
+
+static inline void packStatusFrame(uint8_t outFrame[16], uint8_t protoVer,
+                                   float envTempC, float pressureHpa,
+                                   float humidityPct, float baroDeltaHpa,
+                                   uint8_t sensorMask, uint8_t dualConcordance,
+                                   uint8_t ppgSqi, uint16_t ecgHr,
+                                   uint16_t spo2Hr) {
+  outFrame[0] = 0x03;
+  outFrame[1] = protoVer;
+
+  int16_t tempX100 = (!isnan(envTempC) && envTempC >= -40.0f && envTempC <= 85.0f)
+                         ? (int16_t)lroundf(envTempC * 100.0f)
+                         : (int16_t)(-32768);
+  outFrame[2] = (uint8_t)(tempX100 & 0xFF);
+  outFrame[3] = (uint8_t)((tempX100 >> 8) & 0xFF);
+
+  uint16_t pressX10 =
+      (!isnan(pressureHpa) && pressureHpa >= 300.0f && pressureHpa <= 1100.0f)
+          ? (uint16_t)lroundf(pressureHpa * 10.0f)
+          : 0;
+  outFrame[4] = (uint8_t)(pressX10 & 0xFF);
+  outFrame[5] = (uint8_t)((pressX10 >> 8) & 0xFF);
+
+  if (!isnan(humidityPct) && humidityPct >= 0.0f && humidityPct <= 100.0f) {
+    int h = (int)lroundf(humidityPct);
+    outFrame[6] = (uint8_t)(h > 100 ? 100 : (h < 0 ? 0 : h));
+  } else {
+    outFrame[6] = 0xFF;
+  }
+
+  int16_t deltaX100 = (!isnan(baroDeltaHpa) && fabsf(baroDeltaHpa) <= 100.0f)
+                          ? (int16_t)lroundf(baroDeltaHpa * 100.0f)
+                          : (int16_t)(-32768);
+  outFrame[7] = (uint8_t)(deltaX100 & 0xFF);
+  outFrame[8] = (uint8_t)((deltaX100 >> 8) & 0xFF);
+
+  outFrame[9] = sensorMask;
+  outFrame[10] = dualConcordance;
+  outFrame[11] = ppgSqi;
+  outFrame[12] = (uint8_t)(ecgHr & 0xFF);
+  outFrame[13] = (uint8_t)((ecgHr >> 8) & 0xFF);
+  outFrame[14] = (uint8_t)(spo2Hr & 0xFF);
+  outFrame[15] = (uint8_t)((spo2Hr >> 8) & 0xFF);
 }

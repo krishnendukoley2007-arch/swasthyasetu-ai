@@ -142,6 +142,18 @@
 #define TELEMETRY_CHAR_UUID "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
 #define WAVEFORM_CHAR_UUID "6e400004-b5a3-f393-e0a9-e50e24dcca9e"
 #define CONTROL_CHAR_UUID "6e400005-b5a3-f393-e0a9-e50e24dcca9e"
+#define STATUS_CHAR_UUID "6e400006-b5a3-f393-e0a9-e50e24dcca9e"
+
+// Safety & power configuration (Rev-B defaults preserve standalone bench wiring):
+// Set CHG_STAT_PIN to 4 when TP4056 /CHRG open-drain output is wired to GPIO4
+// per HARDWARE.md §13.2. Keeping -1 disables the pin check on boards without it.
+#ifndef CHG_STAT_PIN
+#define CHG_STAT_PIN -1
+#endif
+// Optional deep-sleep timeout after idle (0 = disabled for bench/continuous use).
+#ifndef IDLE_SLEEP_TIMEOUT_MS
+#define IDLE_SLEEP_TIMEOUT_MS 0UL
+#endif
 
 // ---------------------------------------------------------
 // BITMAPS & ANIMATIONS
@@ -186,7 +198,16 @@ Adafruit_MLX90614 mlx = Adafruit_MLX90614();
 BLEServer *pServer = NULL;
 BLECharacteristic *pTelemetryChar = NULL;
 BLECharacteristic *pWaveformChar = NULL;
+BLECharacteristic *pStatusChar = NULL;
 volatile bool deviceConnected = false;
+
+struct BleCtrlCmd {
+  uint8_t cmd;
+  uint32_t durMs;
+  bool hasDur;
+};
+QueueHandle_t bleCmdQueue = NULL;
+SemaphoreHandle_t i2cMaxMutex = NULL;
 
 QueueHandle_t ecgQueue;
 hw_timer_t *timer = NULL;
@@ -200,6 +221,16 @@ bool mlxFound = false;
 bool maxFound = false;
 bool bmeFound = false;
 bool mpuFound = false;
+uint8_t bmeI2cAddr = 0x76;
+Bme280Calib bmeCalib = {};
+float envTempC = NAN;
+float envPressureHpa = NAN;
+float envHumidityPct = NAN;
+float envBaroDeltaHpa = NAN;
+BaroHistoryPure baroHistory;
+FallDetectorPure fallDetector;
+volatile bool fallAlarmLatched = false;
+volatile unsigned long lastActivityMs = 0;
 volatile int16_t currentECG = 0;
 volatile bool leadOff = false;
 volatile uint8_t leadOffDebounceCount = 0;
@@ -455,12 +486,161 @@ unsigned long pNoteEnd = 0;
 float easeOutCubic(float t);
 void drawBootCheck(int x, int y);
 void powerSensors(SystemState targetMode);
+void startSession(SystemState mode, PageState page, unsigned long durMs);
+bool isChargerConnected();
 void resetPpgDsp();
 void resetEcgHistory();
 void resetEcgWaveformPacker(); // defined near core0TaskFunction, used by powerSensors()
 void sndPlay(uint8_t id);
 void sndPlayArg(uint8_t id, uint16_t arg);
 void sndStop();
+
+// ---------------------------------------------------------
+// WIRE REGISTER HELPERS + MPU6050 / BME280 / SAFETY INTERLOCKS (Core 1 only)
+// ---------------------------------------------------------
+static bool wireWriteReg(uint8_t addr, uint8_t reg, uint8_t val) {
+  Wire.beginTransmission(addr);
+  Wire.write(reg);
+  Wire.write(val);
+  return Wire.endTransmission(true) == 0;
+}
+
+static bool wireReadBytes(uint8_t addr, uint8_t startReg, uint8_t *buf,
+                          uint8_t len) {
+  Wire.beginTransmission(addr);
+  Wire.write(startReg);
+  if (Wire.endTransmission(true) != 0)
+    return false;
+  uint8_t got = Wire.requestFrom(addr, len);
+  if (got != len)
+    return false;
+  for (uint8_t i = 0; i < len; i++) {
+    buf[i] = (uint8_t)Wire.read();
+  }
+  return true;
+}
+
+bool isChargerConnected() {
+  if (CHG_STAT_PIN < 0)
+    return false;
+  return digitalRead(CHG_STAT_PIN) == LOW;
+}
+
+void enterSafeDeepSleep() {
+#if IDLE_SLEEP_TIMEOUT_MS > 0
+  powerSensors(SYS_IDLE);
+  if (display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDR)) {
+    display.ssd1306_command(SSD1306_DISPLAYOFF);
+  }
+  // Wake active-LOW on BTN_NEXT_PIN (GPIO13 / RTC_GPIO14). Never enable an RTC
+  // pull-up on GPIO12 (MTDI flash-voltage strap) across deep sleep.
+  esp_sleep_enable_ext0_wakeup((gpio_num_t)BTN_NEXT_PIN, 0);
+  esp_deep_sleep_start();
+#endif
+}
+
+bool mpuInit() {
+  uint8_t who = 0;
+  if (!wireReadBytes(0x68, 0x75, &who, 1))
+    return false;
+  // Standard MPU6050 = 0x68, MPU6500/9250/clones = 0x70/0x71/0x73/0x98
+  if ((who & 0x7E) != 0x68 && who != 0x70 && who != 0x71 && who != 0x73) {
+    Serial.printf("[IMU] Unexpected WHO_AM_I=0x%02X at 0x68\n", who);
+    return false;
+  }
+  if (!wireWriteReg(0x68, 0x6B, 0x00)) // PWR_MGMT_1: wake up
+    return false;
+  delay(5);
+  if (!wireWriteReg(0x68, 0x1C, 0x10)) // ACCEL_CONFIG: AFS_SEL=2 (+-8g, 4096 LSB/g)
+    return false;
+  fallDetector.reset();
+  Serial.printf("[IMU] MPU initialized (WHO_AM_I=0x%02X, +-8g)\n", who);
+  return true;
+}
+
+void mpuPoll(unsigned long nowMs) {
+  if (!mpuFound)
+    return;
+  uint8_t raw[6];
+  if (!wireReadBytes(0x68, 0x3B, raw, 6))
+    return;
+  int16_t ax = (int16_t)((raw[0] << 8) | raw[1]);
+  int16_t ay = (int16_t)((raw[2] << 8) | raw[3]);
+  int16_t az = (int16_t)((raw[4] << 8) | raw[5]);
+  float mag = accelMagnitudeMs2(ax, ay, az, 4096.0f);
+  if (fallDetector.feedSample(mag, (uint32_t)nowMs)) {
+    lastActivityMs = nowMs;
+    Serial.printf("[FALL] Impact detected! Peak=%.2f m/s^2\n",
+                  fallDetector.peakMagnitudeMs2);
+  }
+  fallAlarmLatched = fallDetector.isFallLatched((uint32_t)nowMs);
+}
+
+bool bmeInit(uint8_t addr) {
+  uint8_t chipId = 0;
+  if (!wireReadBytes(addr, 0xD0, &chipId, 1))
+    return false;
+  if (chipId != 0x60 && chipId != 0x58) {
+    Serial.printf("[ENV] Unexpected chipId=0x%02X at 0x%02X\n", chipId, addr);
+    return false;
+  }
+  memset(&bmeCalib, 0, sizeof(bmeCalib));
+  bmeCalib.hasHumidity = (chipId == 0x60);
+
+  uint8_t tp[26];
+  if (!wireReadBytes(addr, 0x88, tp, 26))
+    return false;
+  bmeCalib.dig_T1 = (uint16_t)(tp[0] | (tp[1] << 8));
+  bmeCalib.dig_T2 = (int16_t)(tp[2] | (tp[3] << 8));
+  bmeCalib.dig_T3 = (int16_t)(tp[4] | (tp[5] << 8));
+  bmeCalib.dig_P1 = (uint16_t)(tp[6] | (tp[7] << 8));
+  bmeCalib.dig_P2 = (int16_t)(tp[8] | (tp[9] << 8));
+  bmeCalib.dig_P3 = (int16_t)(tp[10] | (tp[11] << 8));
+  bmeCalib.dig_P4 = (int16_t)(tp[12] | (tp[13] << 8));
+  bmeCalib.dig_P5 = (int16_t)(tp[14] | (tp[15] << 8));
+  bmeCalib.dig_P6 = (int16_t)(tp[16] | (tp[17] << 8));
+  bmeCalib.dig_P7 = (int16_t)(tp[18] | (tp[19] << 8));
+  bmeCalib.dig_P8 = (int16_t)(tp[20] | (tp[21] << 8));
+  bmeCalib.dig_P9 = (int16_t)(tp[22] | (tp[23] << 8));
+  bmeCalib.dig_H1 = tp[25]; // register 0xA1
+
+  if (bmeCalib.hasHumidity) {
+    uint8_t hc[7];
+    if (!wireReadBytes(addr, 0xE1, hc, 7))
+      return false;
+    bmeCalib.dig_H2 = (int16_t)(hc[0] | (hc[1] << 8));
+    bmeCalib.dig_H3 = hc[2];
+    bmeCalib.dig_H4 = (int16_t)((((int8_t)hc[3]) << 4) | (hc[4] & 0x0F));
+    bmeCalib.dig_H5 = (int16_t)((((int8_t)hc[5]) << 4) | (hc[4] >> 4));
+    bmeCalib.dig_H6 = (int8_t)hc[6];
+    wireWriteReg(addr, 0xF2, 0x01); // ctrl_hum: osrs_h x1 (must precede ctrl_meas)
+  }
+  wireWriteReg(addr, 0xF5, 0xA0); // config: 1000ms standby, filter off
+  wireWriteReg(addr, 0xF4, 0x27); // ctrl_meas: osrs_t x1, osrs_p x1, normal mode
+  baroHistory.reset();
+  Serial.printf("[ENV] %s initialized at 0x%02X\n",
+                bmeCalib.hasHumidity ? "BME280" : "BMP280", addr);
+  return true;
+}
+
+void bmePoll(unsigned long nowMs) {
+  if (!bmeFound)
+    return;
+  uint8_t raw[8];
+  if (!wireReadBytes(bmeI2cAddr, 0xF7, raw, 8))
+    return;
+  int32_t adcP = ((int32_t)raw[0] << 12) | ((int32_t)raw[1] << 4) | (raw[2] >> 4);
+  int32_t adcT = ((int32_t)raw[3] << 12) | ((int32_t)raw[4] << 4) | (raw[5] >> 4);
+  int32_t adcH = ((int32_t)raw[6] << 8) | raw[7];
+  Bme280Reading r = compensateBme280(bmeCalib, adcT, adcP, adcH);
+  if (!r.valid)
+    return;
+  envTempC = r.tempC;
+  envPressureHpa = r.pressureHpa;
+  envHumidityPct = r.hasHumidity ? r.humidityPct : NAN;
+  baroHistory.addSample(r.pressureHpa, (uint32_t)nowMs);
+  envBaroDeltaHpa = baroHistory.delta3hHpa((uint32_t)nowMs);
+}
 
 /// eFuse-calibrated battery read: 8-sample average against the calibrated
 /// ADC, divider reversed, then the board correction applied. Returns volts.
@@ -934,28 +1114,9 @@ class MyControlCallbacks : public BLECharacteristicCallbacks {
       targetDurationMs = (uint32_t)data[1] * 1000UL;
     }
 
-    if (cmd == 0x01) {
-      currentPage = PAGE_SPO2;
-      powerSensors(MEASURE_SPO2);
-      measurementDuration = (len >= 2) ? targetDurationMs : 30000;
-    } else if (cmd == 0x02) {
-      currentPage = PAGE_ECG;
-      powerSensors(MEASURE_ECG);
-      measurementDuration = (len >= 2) ? targetDurationMs : 30000;
-    } else if (cmd == 0x03) {
-      currentPage = PAGE_TEMP;
-      powerSensors(MEASURE_TEMP);
-      measurementDuration = (len >= 2) ? targetDurationMs : 5000;
-    } else if (cmd == 0x04) {
-      // 0x04 = Continuous Dual Mode (ECG + SpO2 Guardian)
-      currentPage = PAGE_ECG;
-      powerSensors(MEASURE_DUAL);
-      measurementDuration =
-          (len >= 2) ? targetDurationMs : 0; // default 0 = Continuous/Infinite
-    } else if (cmd == 0x00) {
-      currentPage = PAGE_HOME;
-      powerSensors(SYS_IDLE);
-      measurementDuration = 0;
+    if (cmd <= 0x04 && bleCmdQueue != NULL) {
+      BleCtrlCmd ctrl = {cmd, targetDurationMs, len >= 2};
+      xQueueSend(bleCmdQueue, &ctrl, 0);
     }
   }
 };
@@ -964,11 +1125,17 @@ class MyControlCallbacks : public BLECharacteristicCallbacks {
 // MUTUALLY EXCLUSIVE POWER MANAGEMENT
 // ---------------------------------------------------------
 void powerSensors(SystemState targetMode) {
+  // Pause sampling into queues/filters while resetting DSP state so Core 0
+  // and the 250 Hz ISR cannot read half-cleared buffers across a transition.
+  sysState = SYS_IDLE;
+
   if (targetMode == MEASURE_DUAL) {
     digitalWrite(ECG_SDN_PIN, HIGH); // AD8232 ON
-    if (maxFound) {
+    if (maxFound && i2cMaxMutex &&
+        xSemaphoreTake(i2cMaxMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
       particleSensor.wakeUp(); // MAX ON — Red and IR LEDs glow continuously!
       particleSensor.clearFIFO();
+      xSemaphoreGive(i2cMaxMutex);
     }
     resetEcgDsp();
     resetPpgDsp();
@@ -980,8 +1147,11 @@ void powerSensors(SystemState targetMode) {
     resetEcgWaveformPacker();
   } else if (targetMode == MEASURE_ECG) {
     digitalWrite(ECG_SDN_PIN, HIGH); // AD8232 ON
-    if (maxFound)
+    if (maxFound && i2cMaxMutex &&
+        xSemaphoreTake(i2cMaxMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
       particleSensor.shutDown(); // MAX OFF
+      xSemaphoreGive(i2cMaxMutex);
+    }
     resetEcgDsp();               // Fresh filters/threshold per session
     leadOffDebounceCount = 0;
     leadOff = false;
@@ -996,26 +1166,36 @@ void powerSensors(SystemState targetMode) {
     resetEcgWaveformPacker();
   } else if (targetMode == MEASURE_SPO2) {
     digitalWrite(ECG_SDN_PIN, LOW); // AD8232 OFF
-    if (maxFound)
+    if (maxFound && i2cMaxMutex &&
+        xSemaphoreTake(i2cMaxMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
       particleSensor.wakeUp();  // MAX ON
-    particleSensor.clearFIFO(); // Reset stale data
+      particleSensor.clearFIFO(); // Reset stale data
+      xSemaphoreGive(i2cMaxMutex);
+    }
     resetPpgDsp();              // Drop stale finger-off window
   } else if (targetMode == MEASURE_TEMP) {
     digitalWrite(ECG_SDN_PIN, LOW); // AD8232 OFF
-    if (maxFound)
+    if (maxFound && i2cMaxMutex &&
+        xSemaphoreTake(i2cMaxMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
       particleSensor.shutDown(); // MAX OFF
+      xSemaphoreGive(i2cMaxMutex);
+    }
     // Fresh median-of-5 window for this session.
     tempSampleCount = 0;
     tempLastSampleTime = millis();
   } else {
     // SYS_IDLE
     digitalWrite(ECG_SDN_PIN, LOW);
-    if (maxFound)
+    if (maxFound && i2cMaxMutex &&
+        xSemaphoreTake(i2cMaxMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
       particleSensor.shutDown();
+      xSemaphoreGive(i2cMaxMutex);
+    }
   }
   sysState = targetMode;
   forceDisplayRedraw = true;
   measurementStartTime = millis();
+  lastActivityMs = measurementStartTime;
   if (targetMode != SYS_IDLE) {
     measurementStartAnimTime =
         measurementStartTime; // triggers the brief "powering on" sting
@@ -1182,9 +1362,12 @@ void processSpO2AndHR(uint32_t redValue, uint32_t irValue, unsigned long t_n) {
     if (fingerOffCounter >= 8) {
       fingerPresent = false;
       current_spo2 = 0;
-      current_hr = 0;
       spo2_hr = 0;
       current_ppg_sqi = 0;
+      current_dual_concordance = DUAL_INSUFFICIENT_DATA;
+      if (sysState != MEASURE_DUAL || ecg_hr == 0) {
+        current_hr = 0;
+      }
       showHeartIcon = false;
       ppgSamples = 0;
       ppgHead = 0;
@@ -1303,8 +1486,12 @@ void processSpO2AndHR(uint32_t redValue, uint32_t irValue, unsigned long t_n) {
         }
         smoothed_hr += delta * 0.35f;
       }
-      current_hr = (uint16_t)(smoothed_hr + 0.5f);
-      spo2_hr = current_hr;
+      spo2_hr = (uint16_t)(smoothed_hr + 0.5f);
+      // In Dual Guardian mode prefer ECG HR when clean; fall back to PPG HR
+      // only if ECG has not locked a valid rate yet.
+      if (sysState != MEASURE_DUAL || ecg_hr == 0 || current_ecg_sqi < 40) {
+        current_hr = spo2_hr;
+      }
       hrHist[hrHistIdx] = hrVal;
       hrHistIdx = (hrHistIdx + 1) % PPG_HISTORY_LEN;
       if (nHrHist < PPG_HISTORY_LEN)
@@ -1361,7 +1548,11 @@ void processSpO2AndHR(uint32_t redValue, uint32_t irValue, unsigned long t_n) {
 // cleanly via resetEcgWaveformPacker() whenever a new ECG session starts.
 uint8_t ecgBleBuffer[16];
 uint8_t ecgBleBufferIdx = 0;
-void resetEcgWaveformPacker() { ecgBleBufferIdx = 0; }
+volatile uint16_t ecgBleSeq = 0;
+void resetEcgWaveformPacker() {
+  ecgBleBufferIdx = 0;
+  ecgBleSeq = 0;
+}
 void resetEcgHistory() {
   for (int i = 0; i < 128; i++)
     ecgHistory[i] = 0;
@@ -1449,10 +1640,11 @@ void core0TaskFunction(void *pvParameters) {
             ecgBleBuffer[ecgBleBufferIdx++] = (transmit_val & 0xFF);
             ecgBleBuffer[ecgBleBufferIdx++] = (transmit_val >> 8) & 0xFF;
             if (ecgBleBufferIdx >= 16) {
-              uint8_t tx_frame[20] = {0x02, 0x01, 0x00, 0x00};
-              memcpy(&tx_frame[4], ecgBleBuffer, 16);
+              uint8_t tx_frame[20];
+              packEcgFrame(tx_frame, PROTOCOL_VERSION, ecgBleSeq, ecgBleBuffer);
               pWaveformChar->setValue(tx_frame, 20);
               pWaveformChar->notify();
+              ecgBleSeq++;
               ecgBleBufferIdx = 0;
               bleFrames++;
             }
@@ -1462,13 +1654,22 @@ void core0TaskFunction(void *pvParameters) {
     }
 
     if (sysState == MEASURE_SPO2 || sysState == MEASURE_DUAL) {
-      if (maxFound) {
-        particleSensor.check();
-        while (particleSensor.available()) {
-          uint32_t red = particleSensor.getFIFORed();
-          uint32_t ir = particleSensor.getFIFOIR();
-          particleSensor.nextSample();
-          processSpO2AndHR(red, ir, current_time);
+      if (maxFound && i2cMaxMutex) {
+        uint32_t redBatch[16];
+        uint32_t irBatch[16];
+        uint8_t nBatch = 0;
+        if (xSemaphoreTake(i2cMaxMutex, pdMS_TO_TICKS(15)) == pdTRUE) {
+          particleSensor.check();
+          while (particleSensor.available() && nBatch < 16) {
+            redBatch[nBatch] = particleSensor.getFIFORed();
+            irBatch[nBatch] = particleSensor.getFIFOIR();
+            particleSensor.nextSample();
+            nBatch++;
+          }
+          xSemaphoreGive(i2cMaxMutex);
+        }
+        for (uint8_t i = 0; i < nBatch; i++) {
+          processSpO2AndHR(redBatch[i], irBatch[i], current_time);
         }
       }
       if (sysState == MEASURE_SPO2) {
@@ -1865,9 +2066,15 @@ void drawPageSys() {
 // MEASUREMENT CONTROL + BUTTON ACTIONS (Core 1)
 // ---------------------------------------------------------
 
-// Start a test from the buttons. Duration 0 = continuous. Duration is set
+// Start a test from the buttons or BLE. Duration 0 = continuous. Duration is set
 // BEFORE powerSensors() flips sysState, so the UI never sees a stale value.
 void startSession(SystemState mode, PageState page, unsigned long durMs) {
+  if ((mode == MEASURE_ECG || mode == MEASURE_DUAL) && isChargerConnected()) {
+    unsigned long now = millis();
+    showToast("UNPLUG CHARGER", 1800, now);
+    sndPlay(SND_DENIED);
+    return;
+  }
   measurementDuration = durMs;
   currentPage = page;
   powerSensors(mode);
@@ -1889,11 +2096,18 @@ void finishMeasurement(unsigned long now) {
         tempSamples[tempSampleCount++] = mlx.readObjectTempC();
         esp_task_wdt_reset();
       }
-      float t = medianOf5(tempSamples) + 2.0f; // median + empirical skin->core offset
-      if (!isnan(t))
-        current_temp = t;
-      else
+      // Report honest IR skin temperature (median-of-5) without a hidden +2.0 C
+      // fabrication offset, and invalidate below 16 C ambient per HARDWARE.md §10.
+      float amb = mlx.readAmbientTempC();
+      float t = medianOf5(tempSamples);
+      if (!isnan(amb) && amb < 16.0f) {
         hasReading = false;
+        showToast("AMB < 16C", 1500, now);
+      } else if (!isnan(t) && t >= 20.0f && t <= 45.0f) {
+        current_temp = t;
+      } else {
+        hasReading = false;
+      }
       tempSampleCount = 0;
     } else {
       hasReading = false;
@@ -1909,9 +2123,12 @@ void finishMeasurement(unsigned long now) {
       current_hr = (uint16_t)medianOfI32(hrHist, nHrHist);
     hasReading = (current_spo2 > 0);
   } else if (sysState == MEASURE_DUAL) {
-    // Finalize steady-tail SpO2 median during Dual Guardian sessions too
+    // Finalize steady-tail SpO2 median during Dual Guardian sessions too;
+    // fall back to PPG median HR only if ECG has not locked a valid rate.
     if (nSpo2Hist >= 3)
       current_spo2 = (uint16_t)medianOfI32(spo2Hist, nSpo2Hist);
+    if (ecg_hr == 0 && nHrHist >= 3)
+      current_hr = (uint16_t)medianOfI32(hrHist, nHrHist);
   }
 
   if (hasReading) {
@@ -2019,6 +2236,9 @@ void handleButtonEvent(uint8_t btn, uint8_t ev, unsigned long now) {
 void core1TaskFunction(void *pvParameters) {
   unsigned long last_telemetry = 0;
   unsigned long last_display = 0;
+  unsigned long last_mpu_poll = 0;
+  unsigned long last_bme_poll = 0;
+  uint8_t telemetryTickCount = 0;
 
   // Per-loop edge-detection memory for the sound cues (Core 1 only)
   SystemState lastSysSeen = SYS_IDLE;
@@ -2043,7 +2263,51 @@ void core1TaskFunction(void *pvParameters) {
     uint8_t evCode;
     while (btnEventQueue != NULL &&
            xQueueReceive(btnEventQueue, &evCode, 0) == pdTRUE) {
+      lastActivityMs = current_time;
       handleButtonEvent(evCode >> 4, evCode & 0x0F, current_time);
+    }
+
+    // Queued BLE mode commands (dispatched safely here rather than inside
+    // Bluedroid's callback context so I2C / DSP transitions stay serialized).
+    BleCtrlCmd bleCtrl;
+    while (bleCmdQueue != NULL &&
+           xQueueReceive(bleCmdQueue, &bleCtrl, 0) == pdTRUE) {
+      lastActivityMs = current_time;
+      if (bleCtrl.cmd == 0x01) {
+        startSession(MEASURE_SPO2, PAGE_SPO2,
+                     bleCtrl.hasDur ? bleCtrl.durMs : 30000);
+      } else if (bleCtrl.cmd == 0x02) {
+        startSession(MEASURE_ECG, PAGE_ECG,
+                     bleCtrl.hasDur ? bleCtrl.durMs : 30000);
+      } else if (bleCtrl.cmd == 0x03) {
+        startSession(MEASURE_TEMP, PAGE_TEMP,
+                     bleCtrl.hasDur ? bleCtrl.durMs : 5000);
+      } else if (bleCtrl.cmd == 0x04) {
+        startSession(MEASURE_DUAL, PAGE_ECG,
+                     bleCtrl.hasDur ? bleCtrl.durMs : 0);
+      } else if (bleCtrl.cmd == 0x00) {
+        currentPage = PAGE_HOME;
+        powerSensors(SYS_IDLE);
+        measurementDuration = 0;
+      }
+    }
+
+    // Charger interlock safety check during active ECG/Dual monitoring
+    if ((sysState == MEASURE_ECG || sysState == MEASURE_DUAL) &&
+        isChargerConnected()) {
+      powerSensors(SYS_IDLE);
+      showToast("CHARGER UNSAFE", 1800, current_time);
+      sndPlay(SND_DENIED);
+    }
+
+    // Auxiliary I2C0 sensors polled exclusively on Core 1 (zero bus race with OLED/MLX)
+    if (mpuFound && (current_time - last_mpu_poll >= 20)) {
+      last_mpu_poll = current_time;
+      mpuPoll(current_time);
+    }
+    if (bmeFound && (current_time - last_bme_poll >= 5000)) {
+      last_bme_poll = current_time;
+      bmePoll(current_time);
     }
 
     // Measurement Timer State Machine
@@ -2228,11 +2492,12 @@ void core1TaskFunction(void *pvParameters) {
         // Payload retains last known values for inactive sensors.
         // Byte layout (app contract):
         //   [0]=0x01 pkt id, [1]=PROTOCOL_VERSION, [2]=HR, [3]=SpO2,
-        //   [4-5]=temp x100 LE, [6-7]=last RR ms LE, [8]=lead status,
-        //   [9]=flags (bit0=beat, bit2=lead-off, bit3=finger-off,
+        //   [4-5]=temp x100 LE, [6-7]=last RR ms LE, [8]=ECG SQI (0 if lead-off/unmeasured),
+        //   [9]=flags (bit0=beat, bit1=fall, bit2=lead-off, bit3=finger-off,
         //   bit4=SpO2 locked/stabilized, bit5=low PPG signal),
         //   [14]=battery %,
-        //   [15]=sysState so the app can sync UI.
+        //   [15]=sysState so the app can sync UI,
+        //   [16-19]=device uptime ms (uint32 LE).
         uint8_t tx_telemetry[20] = {0x01, PROTOCOL_VERSION, (uint8_t)current_hr,
                                     (uint8_t)current_spo2};
         int16_t temp_x100 = (int16_t)(current_temp * 100);
@@ -2240,10 +2505,12 @@ void core1TaskFunction(void *pvParameters) {
         tx_telemetry[5] = (temp_x100 >> 8) & 0xFF;
         tx_telemetry[6] = last_rr_ms & 0xFF;
         tx_telemetry[7] = (last_rr_ms >> 8) & 0xFF;
-        tx_telemetry[8] = leadOff ? 0 : (current_ecg_sqi > 0 ? current_ecg_sqi : (sysState == MEASURE_ECG ? 85 : 100));
+        tx_telemetry[8] = leadOff ? 0 : current_ecg_sqi;
         uint8_t flags = 0;
         if (showHeartIcon)
           flags |= 0x01; // beat flash
+        if (fallAlarmLatched)
+          flags |= 0x02; // MPU6050 3-phase fall latched (30s)
         if (leadOff)
           flags |= 0x04; // lead-off
         if (!fingerPresent &&
@@ -2259,10 +2526,40 @@ void core1TaskFunction(void *pvParameters) {
         tx_telemetry[9] = flags;
         tx_telemetry[14] = battery_percent;
         tx_telemetry[15] = (uint8_t)sysState;
+        uint32_t up = (uint32_t)current_time;
+        tx_telemetry[16] = (uint8_t)(up & 0xFF);
+        tx_telemetry[17] = (uint8_t)((up >> 8) & 0xFF);
+        tx_telemetry[18] = (uint8_t)((up >> 16) & 0xFF);
+        tx_telemetry[19] = (uint8_t)((up >> 24) & 0xFF);
         pTelemetryChar->setValue(tx_telemetry, 20);
         pTelemetryChar->notify();
+
+        // Notify auxiliary sensor & dual-rate concordance status at 1 Hz
+        if ((telemetryTickCount++ & 0x03) == 0 && pStatusChar != NULL) {
+          uint8_t sensorMask = 0;
+          if (mlxFound) sensorMask |= 0x01;
+          if (maxFound) sensorMask |= 0x02;
+          if (bmeFound) sensorMask |= 0x04;
+          if (mpuFound) sensorMask |= 0x08;
+          if (fallAlarmLatched) sensorMask |= 0x10;
+          if (isChargerConnected()) sensorMask |= 0x20;
+          uint8_t st[16];
+          packStatusFrame(st, PROTOCOL_VERSION, envTempC, envPressureHpa,
+                          envHumidityPct, envBaroDeltaHpa, sensorMask,
+                          (uint8_t)current_dual_concordance, current_ppg_sqi,
+                          ecg_hr, spo2_hr);
+          pStatusChar->setValue(st, sizeof(st));
+          pStatusChar->notify();
+        }
       }
     }
+
+#if IDLE_SLEEP_TIMEOUT_MS > 0
+    if (sysState == SYS_IDLE && !deviceConnected &&
+        (current_time - lastActivityMs >= IDLE_SLEEP_TIMEOUT_MS)) {
+      enterSafeDeepSleep();
+    }
+#endif
 
     // Display Refresh: normally ~4 Hz (250ms) to stop BLE starvation,
     // temporarily bumped to ~20 Hz (ANIM_BURST_FPS_MS) during short
@@ -2569,16 +2866,26 @@ void setup() {
   I2C_MAX.begin(I2C1_SDA_PIN, I2C1_SCL_PIN);
   I2C_MAX.setTimeOut(50);
 
-  // Safe non-blocking probing of auxiliary I2C sensors (MPU6050 and BME280)
-  Wire.beginTransmission(0x68); // MPU6050 IMU
-  mpuFound = (Wire.endTransmission() == 0);
+#if CHG_STAT_PIN >= 0
+  pinMode(CHG_STAT_PIN, INPUT_PULLUP);
+#endif
 
-  Wire.beginTransmission(0x76); // BME280 default
-  if (Wire.endTransmission() == 0) {
+  // Safe probing & initialization of auxiliary I2C sensors (MPU6050 and BME280/BMP280)
+  mpuFound = mpuInit();
+
+  Wire.beginTransmission(0x76); // BME280/BMP280 default
+  if (Wire.endTransmission(true) == 0 && bmeInit(0x76)) {
     bmeFound = true;
+    bmeI2cAddr = 0x76;
   } else {
-    Wire.beginTransmission(0x77); // BME280 alternate address
-    bmeFound = (Wire.endTransmission() == 0);
+    Wire.beginTransmission(0x77); // BME280/BMP280 alternate address
+    if (Wire.endTransmission(true) == 0 && bmeInit(0x77)) {
+      bmeFound = true;
+      bmeI2cAddr = 0x77;
+    }
+  }
+  if (bmeFound) {
+    bmePoll(millis());
   }
 
   mlxFound = mlx.begin();
@@ -2678,6 +2985,20 @@ void setup() {
   pWaveformChar = pService->createCharacteristic(
       WAVEFORM_CHAR_UUID, BLECharacteristic::PROPERTY_NOTIFY);
   pWaveformChar->addDescriptor(new BLE2902());
+
+  pStatusChar = pService->createCharacteristic(
+      STATUS_CHAR_UUID,
+      BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
+  pStatusChar->addDescriptor(new BLE2902());
+  {
+    uint8_t stMask = (mlxFound ? 0x01 : 0) | (maxFound ? 0x02 : 0) |
+                     (bmeFound ? 0x04 : 0) | (mpuFound ? 0x08 : 0) |
+                     (isChargerConnected() ? 0x20 : 0);
+    uint8_t initSt[16];
+    packStatusFrame(initSt, PROTOCOL_VERSION, envTempC, envPressureHpa,
+                    envHumidityPct, envBaroDeltaHpa, stMask, 0, 0, 0, 0);
+    pStatusChar->setValue(initSt, sizeof(initSt));
+  }
   pService->start();
   BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
   pAdvertising->addServiceUUID(SERVICE_UUID);
@@ -2687,6 +3008,9 @@ void setup() {
   // 64-deep queue ~= 256 ms of 250 Hz samples — absorbs BLE notify
   // bursts on Core 0 that previously overflowed the 20-deep queue.
   ecgQueue = xQueueCreate(64, sizeof(int16_t));
+  bleCmdQueue = xQueueCreate(8, sizeof(BleCtrlCmd));
+  i2cMaxMutex = xSemaphoreCreateMutex();
+  lastActivityMs = millis();
 
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   timer = timerBegin(1000000); // 1 MHz tick
