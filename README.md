@@ -7,7 +7,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-1.5.0%20%28build%207%29-2563eb?style=for-the-badge)](pubspec.yaml)
+[![Version](https://img.shields.io/badge/version-1.5.1%20%28build%208%29-2563eb?style=for-the-badge)](pubspec.yaml)
 [![Platform](https://img.shields.io/badge/Android-8.0%2B%20%7C%20Wear%20OS%20%7C%20Web%20%7C%20ESP32-3ddc84?style=for-the-badge&logo=android&logoColor=white)](pubspec.yaml)
 [![Tests](https://img.shields.io/badge/tests-642%20passing-16a34a?style=for-the-badge)](test/)
 [![Linter](https://img.shields.io/badge/flutter%20analyze-0%20issues-brightgreen?style=for-the-badge)](lib/)
@@ -147,8 +147,8 @@ The compiled release packages are ready for instant download and field installat
 
 | | Package File | Build Target | Architecture | Description & Recommendation |
 |:--:|:---|:---:|:---:|:---|
-| ⭐ | **[`SwasthyaSetu_AI_Final.apk`](https://github.com/krishnendukoley2007-arch/swasthyasetu-ai/releases/latest)** | **v1.5.0+7** | **`arm64-v8a` (Android 8.0+)** | **👉 RECOMMENDED. Latest automated CI release build — optimized for modern Android phones with bundled fonts & offline MBTiles map pack.** |
-| 📦 | **`app-release.apk`** | **v1.5.0+7** | **`arm64-v8a`** | Standard release APK mirror attached alongside `SwasthyaSetu_AI_Final.apk` and ESP32 `ssai_sense_firmware.bin` |
+| ⭐ | **[`SwasthyaSetu_AI_Final.apk`](https://github.com/krishnendukoley2007-arch/swasthyasetu-ai/releases/latest)** | **v1.5.1+8** | **`arm64-v8a` (Android 8.0+)** | **👉 RECOMMENDED. Latest automated CI release build — optimized for modern Android phones with bundled fonts & offline MBTiles map pack.** |
+| 📦 | **`app-release.apk`** | **v1.5.1+8** | **`arm64-v8a`** | Standard release APK mirror attached alongside `SwasthyaSetu_AI_Final.apk` and ESP32 `ssai_sense_firmware.bin` |
 | 🏷️ | [GitHub Releases](https://github.com/krishnendukoley2007-arch/swasthyasetu-ai/releases/latest) | Latest | Releases Page | Direct GitHub releases hub with automated APK & firmware build artifacts |
 
 </div>

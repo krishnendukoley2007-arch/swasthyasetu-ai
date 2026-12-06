@@ -3,6 +3,12 @@
 All notable changes to SwasthyaSetu AI are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.5.1] — 2026-12-06
+
+### Fixed
+- **Reproducible CI ESP32 firmware build:** Pinned `platform = espressif32 @ 6.13.0` in `firmware/SSAI_SENSE_final/platformio.ini` (`[env:esp32dev]` and `[env:esp32dev_sim]`) so GitHub Actions matches the tested Arduino-ESP32 toolchain instead of pulling Core 4 (`9.0.0`) where `<BLE2902.h>` failed to resolve.
+- **Release version bump:** Updated `pubspec.yaml`, `AppConstants`, `README.md`, and `website/index.html` to `1.5.1+8` for clean automated APK + `ssai_sense_firmware.bin` release publishing.
+
 ## [1.5.0] — 2026-12-06
 
 ### Added

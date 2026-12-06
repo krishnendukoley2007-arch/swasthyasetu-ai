@@ -3,9 +3,9 @@ class AppConstants {
   static const String appSubtitle =
       'AI-Powered Smart Health Monitoring & Community Early-Warning Platform';
 
-  /// Kept in step with `pubspec.yaml` (`version: 1.5.0+7`).
-  static const String appVersion = '1.5.0';
-  static const int appBuildNumber = 7;
+  /// Kept in step with `pubspec.yaml` (`version: 1.5.1+8`).
+  static const String appVersion = '1.5.1';
+  static const int appBuildNumber = 8;
 
   static const String deviceServiceUuid =
       '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
