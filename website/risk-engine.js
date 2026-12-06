@@ -168,7 +168,7 @@
                ecgSignalQuality (0..1), rrIntervalMs, rPeakDetected,
                isDemo }
      Returns the same shape as the app's TriageAssessment.       */
-  function assess({ sample, symptoms = [], age = 30, flags = [] }) {
+  function assess({ sample, symptoms = [], age = 30, flags = [], rrIntervals = [], rhythmIrregular = false }) {
     const { thresholds: t, effectiveFlags } = thresholdsForPatient(age, flags);
     const fired = [];
     const add = (id, severity, points, title, detail) =>
@@ -233,9 +233,25 @@
       if (sample.ecgSignalQuality < 0.5) {
         add('ecg_poor_quality', Sev.ADVISORY, 0, 'ECG signal quality poor',
           `Rhythm analysis is unreliable at this signal quality (${Math.round(sample.ecgSignalQuality * 100)}%). Re-check electrode contact and repeat if a rhythm assessment is needed.`);
-      } else if (sample.rrIntervalMs > 0 && !sample.rPeakDetected) {
-        add('ecg_irregular', Sev.WARNING, 20, 'Irregular rhythm detected',
-          'The beat-to-beat interval was inconsistent. This is a screening signal only and needs a proper ECG to interpret.');
+      } else {
+        const validRrs = (rrIntervals || []).filter(r => r >= 300 && r <= 3000);
+        let isIrregular = !!rhythmIrregular;
+        if (!isIrregular && validRrs.length >= 6) {
+          let sumSq = 0, nn50 = 0;
+          for (let i = 1; i < validRrs.length; i++) {
+            const d = Math.abs(validRrs[i] - validRrs[i - 1]);
+            sumSq += d * d;
+            if (d > 50) nn50++;
+          }
+          const rmssd = Math.sqrt(sumSq / (validRrs.length - 1));
+          const pnn50 = (nn50 / (validRrs.length - 1)) * 100;
+          const rrRange = Math.max(...validRrs) - Math.min(...validRrs);
+          if (rmssd > 80 && pnn50 > 40 && rrRange >= 160) isIrregular = true;
+        }
+        if (isIrregular) {
+          add('ecg_irregular', Sev.WARNING, 20, 'Irregular rhythm detected',
+            'The beat-to-beat interval was inconsistent. This is a screening signal only and needs a proper ECG to interpret.');
+        }
       }
     }
 

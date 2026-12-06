@@ -10,13 +10,15 @@
     <meta property="og:title" content="SwasthyaSetu AI — Offline-First Health Screening">
     <meta property="og:description" content="Hardware + software health screening that works without internet. Built for community health workers.">
     <meta property="og:type" content="website">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="icon.svg" type="image/svg+xml">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
-    <!-- GSAP & Lenis for Smooth Animation and Scrolling -->
+    <!-- Three.js & GSAP -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
-    <script src="https://unpkg.com/lenis@1.1.18/dist/lenis.min.js"></script>
 </head>
 <body>
     <!-- ══════════ NAV ══════════ -->
@@ -29,11 +31,10 @@
             <div class="nav-links" id="navLinks">
                 <a href="#features">Features</a>
                 <a href="#how-it-works">How It Works</a>
-                <a href="#everything">Everything</a>
                 <a href="#honesty">Honesty</a>
-                <a href="#hardware">Hardware</a>
+                <a href="#hardware">3D Hardware</a>
                 <a href="../tools/oled_simulator.html">OLED Sim</a>
-                <a href="../tools/ecg_dashboard.html" class="nav-cta">Open Workstation</a>
+                <a href="app.html" class="nav-cta">Launch Web App</a>
                 <a href="#download" class="nav-cta">Download APK</a>
             </div>
             <button class="nav-toggle" id="navToggle" aria-label="Toggle menu">
@@ -49,7 +50,7 @@
             <div class="hero-badges">
                 <span class="badge badge-version">v1.5.0</span>
                 <span class="badge badge-offline">Works Offline</span>
-                <span class="badge badge-tests">587 Tests Passing</span>
+                <span class="badge badge-tests">642 Tests Passing</span>
             </div>
             <h1>
                 Health Screening<br>
@@ -60,16 +61,19 @@
                 <em>…with no internet, no cloud account, and no silent guessing.</em>
             </p>
             <div class="hero-actions">
-                <a href="#download" class="btn btn-primary">
-                    <span class="btn-icon">⬇️</span> Download APK
+                <a href="app.html" class="btn btn-primary">
+                    <span class="btn-icon">🩺</span> Launch Clinical Web App &amp; 3D Studio
                 </a>
-                <a href="#how-it-works" class="btn btn-secondary">
-                    <span class="btn-icon">▶</span> See How It Works
+                <a href="#hardware" class="btn btn-secondary">
+                    <span class="btn-icon">🧩</span> Explore 3D Hardware
+                </a>
+                <a href="#download" class="btn btn-secondary">
+                    <span class="btn-icon">⬇️</span> Download APK
                 </a>
             </div>
             <div class="hero-stats">
                 <div class="stat">
-                    <span class="stat-number" data-target="587">0</span>
+                    <span class="stat-number" data-target="642">0</span>
                     <span class="stat-label">Unit &amp; Widget Tests</span>
                 </div>
                 <div class="stat-divider"></div>
@@ -308,8 +312,43 @@
                 <p class="section-desc">A custom sensor board with cross-shaped 3D-printed enclosure. Under ₹6,000 total cost.</p>
             </div>
             <div class="hardware-showcase">
-                <div class="hardware-image">
-                    <img src="hardware-render.jpg" alt="SSAI-SENSE-01 sensor board — isometric render of cross-shaped enclosure" loading="lazy" id="hardwareImg">
+                <div class="hardware-3d-panel">
+                    <div class="hardware-3d-stage" id="showcase3dStage" aria-label="Interactive 3D SSAI-SENSE-01 Enclosure">
+                        <div class="hardware-3d-hint">Drag / touch to orbit · Scroll / pinch to zoom · Click ESP32, AD8232, MAX30102, MLX90614, USB or Rev-B buttons</div>
+                    </div>
+                    <div class="hw-3d-controls">
+                        <button class="hw-chip-btn sc-cam" data-preset="iso" type="button">Iso CAD</button>
+                        <button class="hw-chip-btn sc-cam" data-preset="top" type="button">Top Cutaway</button>
+                        <button class="hw-chip-btn sc-cam" data-preset="oled" type="button">ESP32 + OLED</button>
+                        <button class="hw-chip-btn sc-cam" data-preset="ecg" type="button">AD8232 ECG</button>
+                        <button class="hw-chip-btn sc-cam" data-preset="optical" type="button">MAX30102 + USB</button>
+                        <button class="hw-chip-btn" id="scBtnXray" type="button">X-Ray</button>
+                        <label style="font-size:0.74rem;color:var(--text-secondary);display:flex;align-items:center;gap:4px;margin-left:auto;">
+                            <input type="checkbox" id="scAutoOrbit"> Orbit
+                        </label>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:10px;font-size:0.75rem;color:var(--text-secondary);">
+                        <span>Explode</span>
+                        <input type="range" id="scExplodeSlider" min="0" max="100" value="0" style="flex:1;accent-color:var(--accent-cyan);">
+                        <span id="scExplodePct" style="font-family:monospace;color:var(--accent-cyan);min-width:34px;text-align:right;">0%</span>
+                    </div>
+                    <div class="hw-3d-oled-row">
+                        <div class="hw-oled-screen">
+                            <canvas id="showcaseOledCanvas" width="128" height="64"></canvas>
+                        </div>
+                        <div style="display:flex;flex-wrap:wrap;gap:6px;flex:1;">
+                            <button class="hw-chip-btn sc-hw-btn" data-btn="btn1" type="button">BTN1 Start</button>
+                            <button class="hw-chip-btn sc-hw-btn" data-btn="btn2" type="button">BTN2 Next</button>
+                            <button class="hw-chip-btn sc-hw-btn" data-btn="btn3" type="button">BTN3 Back</button>
+                            <button class="hw-chip-btn sc-hw-btn" data-btn="btn4" type="button">Dual (BLE/Soft)</button>
+                            <button class="hw-chip-btn sc-hw-btn" data-btn="charger" type="button">🔌 USB Safe</button>
+                            <button class="hw-chip-btn sc-hw-btn" data-btn="audio" type="button">🔊 Buzzer</button>
+                        </div>
+                    </div>
+                    <div class="hw-inspector-card" id="showcaseInspector">
+                        <h4>SSAI-SENSE-01 Interactive Hardware Twin</h4>
+                        <p style="color:var(--text-secondary);margin:0;">Tap any PCB inside the 3D cross enclosure to inspect pinout, I²C addresses, and trigger firmware interlocks — or <a href="app.html">launch the full clinical workstation</a>.</p>
+                    </div>
                 </div>
                 <div class="hardware-specs">
                     <div class="spec-card">
@@ -466,10 +505,11 @@
                     </div>
 
                     <div class="web-bt-section" style="margin-top: 32px; padding: 24px; background: rgba(37, 99, 235, 0.05); border: 1px solid rgba(37, 99, 235, 0.2); border-radius: 16px;">
-                        <h4 style="margin-bottom: 8px; color: var(--accent-blue);">Live Web Demo</h4>
-                        <p style="font-size: 0.9rem; color: var(--text-secondary); margin-bottom: 16px;">Have the hardware? Connect directly from your browser via Web Bluetooth to see live data on the phone mockup.</p>
-                        <div style="display: flex; gap: 12px; align-items: center;">
+                        <h4 style="margin-bottom: 8px; color: var(--accent-blue);">Connect Real ESP32 + Full Clinical Web App</h4>
+                        <p style="font-size: 0.9rem; color: var(--text-secondary); margin-bottom: 16px;">Connect directly via Web Bluetooth (Chrome / Edge on Desktop or Android) to stream live ECG, SpO₂, and IR Temp into the phone preview below — or open the complete clinical workstation with all graphs, Edge AI, Heat PSI, Pursed-Lip coach, and Overnight Sleep analysis.</p>
+                        <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
                             <button id="webConnectBtn" class="btn btn-primary" style="padding: 10px 20px; font-size: 0.9rem;">Connect ESP32</button>
+                            <a href="app.html" class="btn btn-secondary" style="padding: 10px 20px; font-size: 0.9rem;">🩺 Open Full Web Workstation</a>
                             <span id="webConnectStatus" style="font-size: 0.85rem; color: var(--text-muted); font-weight: 600;">DISCONNECTED</span>
                         </div>
                     </div>
@@ -482,7 +522,7 @@
                             <div class="demo-screen" id="demoScreen">
                                 <div class="demo-header">
                                     <span class="demo-title">SwasthyaSetu AI</span>
-                                    <span class="demo-badge demo-live">● LIVE</span>
+                                    <span class="demo-badge demo-live" id="demoProvenance">● DEMO</span>
                                 </div>
                                 <div class="demo-ecg-container">
                                     <canvas id="demoEcgCanvas"></canvas>
@@ -490,29 +530,29 @@
                                 <div class="demo-vitals">
                                     <div class="demo-vital">
                                         <span class="demo-vital-label">HR</span>
-                                        <span class="demo-vital-value" id="demoHR">72</span>
+                                        <span class="demo-vital-value" id="demoHR">74</span>
                                         <span class="demo-vital-unit">bpm</span>
                                     </div>
                                     <div class="demo-vital">
                                         <span class="demo-vital-label">SpO₂</span>
-                                        <span class="demo-vital-value">98</span>
+                                        <span class="demo-vital-value" id="demoSpo2">98</span>
                                         <span class="demo-vital-unit">%</span>
                                     </div>
                                     <div class="demo-vital">
                                         <span class="demo-vital-label">Temp</span>
-                                        <span class="demo-vital-value">36.5</span>
+                                        <span class="demo-vital-value" id="demoTemp">36.8</span>
                                         <span class="demo-vital-unit">°C</span>
                                     </div>
                                 </div>
                                 <div class="demo-triage">
-                                    <span class="demo-triage-badge">🟢 ROUTINE</span>
-                                    <span class="demo-triage-score">Score: 5/100</span>
+                                    <span class="demo-triage-badge" id="demoTriageBadge">🟢 NORMAL</span>
+                                    <span class="demo-triage-score" id="demoTriageScore">Score: 0/100</span>
                                 </div>
                                 <div class="demo-quality">
                                     <div class="demo-quality-bar">
-                                        <div class="demo-quality-fill" style="width: 92%"></div>
+                                        <div class="demo-quality-fill" id="demoQualityFill" style="width: 92%"></div>
                                     </div>
-                                    <span class="demo-quality-text">Signal Quality: 92%</span>
+                                    <span class="demo-quality-text" id="demoQualityText">Signal Quality: 92%</span>
                                 </div>
                             </div>
                         </div>
@@ -548,7 +588,7 @@
                 <div class="principle-card">
                     <div class="principle-number">04</div>
                     <h3>Tested Where It Hurts</h3>
-                    <p>The risk engine is auditable end-to-end: 587 automated tests cover the boring failure modes — layout overflow at 2.0× font scale, map honesty when consent is off, threshold boundaries.</p>
+                    <p>The risk engine is auditable end-to-end: 642 automated Flutter tests and 22 native firmware DSP tests cover layout overflow at 2.0× font scale, map honesty when consent is off, threshold boundaries, and signal ceilings.</p>
                 </div>
             </div>
         </div>
@@ -565,27 +605,27 @@
                 <div class="download-card download-recommended">
                     <div class="download-ribbon">Recommended</div>
                     <div class="download-icon">🆕</div>
-                    <h3>Universal APK</h3>
-                    <p class="download-desc">Works on every Android phone. Latest debug build with all features.</p>
+                    <h3>Universal Release APK</h3>
+                    <p class="download-desc">Works on Android 7.0+ phones with offline Drift SQLite storage and BLE sensor sync.</p>
                     <div class="download-meta">
-                        <span>~74 MB</span>
+                        <span>~35 MB</span>
                         <span>Android 7.0+</span>
-                        <span>All architectures</span>
+                        <span>GitHub Release</span>
                     </div>
                     <a href="https://github.com/krishnendukoley2007-arch/swasthyasetu-ai/releases/latest" class="btn btn-primary btn-full" target="_blank" rel="noopener">
                         ⬇️ Download from GitHub
                     </a>
                 </div>
                 <div class="download-card">
-                    <div class="download-icon">⚡</div>
-                    <h3>ARM64 APK</h3>
-                    <p class="download-desc">Smaller download. Works on most phones since 2018.</p>
+                    <div class="download-icon">🌐</div>
+                    <h3>Web Clinical App (Zero Install)</h3>
+                    <p class="download-desc">Connect your ESP32 over Web Bluetooth directly inside Chrome or Edge with full 3D hardware studio.</p>
                     <div class="download-meta">
-                        <span>~32 MB</span>
-                        <span>64-bit ARM only</span>
+                        <span>Desktop / Android</span>
+                        <span>Offline PWA</span>
                     </div>
-                    <a href="https://github.com/krishnendukoley2007-arch/swasthyasetu-ai/releases/latest" class="btn btn-secondary btn-full" target="_blank" rel="noopener">
-                        ⬇️ Download
+                    <a href="app.html" class="btn btn-secondary btn-full">
+                        🩺 Launch Web App
                     </a>
                 </div>
             </div>
@@ -701,6 +741,10 @@
         </div>
     </footer>
 
+    <script src="risk-engine.js"></script>
+    <script src="oled-twin.js"></script>
+    <script src="ble-client.js"></script>
+    <script src="hardware3d.js"></script>
     <script src="script.js"></script>
 </body>
 </html>

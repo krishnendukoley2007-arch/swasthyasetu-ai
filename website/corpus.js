@@ -1,5 +1,5 @@
-﻿window.SWASTHYA_CORPUS = {
-  "version": 1,
+window.SWASTHYA_CORPUS = {
+  "version": 2,
   "note": "Field-reference chunks for offline explanation. Retrieved lexically (BM25) and filtered by rule tag. These are triage/first-response guidance for a community health worker, not diagnostic criteria and not a substitute for clinical assessment.",
   "chunks": [
     {
@@ -169,7 +169,41 @@
       "title": "Making a referral count",
       "ruleTags": [],
       "body": "A referral works when the receiving clinician can act on it. Send the measured values with their times, the symptoms and when they started, current medicines, known conditions, pregnancy status, and what you already did. Say plainly why you are worried. Confirm the person has transport and can reach the facility, and agree who will follow up if they do not arrive."
+    },
+    {
+      "id": "bmi-context-01",
+      "source": "ICMR / WHO BMI",
+      "title": "Height, weight, BMI, and cardiometabolic risk",
+      "ruleTags": ["bp_high", "bp_experimental_advisory", "glucose_hyperglycemia_high", "vuln_chronic"],
+      "body": "For South Asian adults, BMI >= 23 kg/m2 is overweight and >= 25 kg/m2 indicates obesity with higher cardiometabolic risk, while < 18.5 kg/m2 indicates underweight that reduces physiological reserve. Always interpret pulse, cuffless BP trend, and stamina alongside known conditions like hypertension or diabetes."
+    },
+    {
+      "id": "chest-discomfort-01",
+      "source": "WHO HEARTS / Acute Chest Triage",
+      "title": "Chest pain or pressure with vital changes",
+      "ruleTags": ["red_flag_symptoms", "ecg_irregular", "hr_tachy_critical"],
+      "body": "Chest discomfort, heaviness, tightness, or pain radiating to the arm, neck, jaw, or back is a danger sign regardless of a normal resting finger pulse. A single-lead ECG cannot rule out myocardial ischemia. Arrange urgent medical review with a 12-lead ECG and cuff BP."
+    },
+    {
+      "id": "cough-airway-01",
+      "source": "WHO IMCI / Airway",
+      "title": "Cough and breathlessness triage",
+      "ruleTags": ["respiratory_symptoms", "spo2_warning", "spo2_critical"],
+      "body": "Cough with breathlessness, chest indrawing, fast breathing, or SpO2 below 95% needs same-day airway evaluation. Check how long the cough has lasted, look for fever or sputum, and avoid delaying care if SpO2 is dropping."
+    },
+    {
+      "id": "glucose-screening-01",
+      "source": "ICMR Diabetes / Field Screening",
+      "title": "Experimental optical glucose and low/high sugar signs",
+      "ruleTags": ["glucose_hypoglycemia", "glucose_hyperglycemia_high", "glucose_hyperglycemia_critical"],
+      "body": "Sweating, tremor, dizziness, or confusion with an estimated glucose under 70 mg/dL requires an immediate fingerstick glucometer check and fast oral carbohydrates if awake. Readings >= 180 or >= 250 mg/dL must be verified with a calibrated blood glucose meter before any medicine change."
+    },
+    {
+      "id": "headache-dizziness-01",
+      "source": "WHO Primary Care",
+      "title": "Dizziness, vertigo, and blood pressure context",
+      "ruleTags": ["dehydration_symptoms", "hr_brady_warning", "bp_high"],
+      "body": "Dizziness or lightheadedness may stem from dehydration, heat exposure, low hemoglobin, slow heart rate, or high/low blood pressure. Sit or lie the person down safely, check oral hydration tolerance, and verify blood pressure with an automated or manual upper-arm cuff."
     }
   ]
-}
-;
+};

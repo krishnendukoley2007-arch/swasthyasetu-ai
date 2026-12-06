@@ -941,6 +941,10 @@
       <div class="badge" id="conn-badge"><span class="dot"></span> DISCONNECTED</div>
       <div class="badge" id="battery-badge">BAT: --%</div>
       <div class="badge" id="fw-badge">FW: v3.0.0</div>
+      <div class="badge" id="env-badge" title="BME280 Environmental Pressure & IMU Fall Status">ENV: --</div>
+      <button class="btn btn-outline" id="btn-virtual-sim" title="Link directly to tools/oled_simulator.html in another tab via BroadcastChannel">
+        Virtual Sim
+      </button>
       <button class="btn btn-primary" id="btn-connect">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M6.5 6.5l11 11M6.5 17.5l11-11M12 2v20M12 2l5 5-5 5M12 22l5-5-5-5" />
@@ -1463,6 +1467,7 @@
         const CHAR_TELEMETRY = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
         const CHAR_WAVEFORM = '6e400004-b5a3-f393-e0a9-e50e24dcca9e';
         const CHAR_CONTROL = '6e400005-b5a3-f393-e0a9-e50e24dcca9e';
+        const CHAR_STATUS = '6e400006-b5a3-f393-e0a9-e50e24dcca9e';
 
         const ECG_FS = 250;
         const ECG_BUFFER_MAX = ECG_FS * 4.0; // 1000 samples (4s window)
@@ -1471,8 +1476,15 @@
 
         // ── STATE & SEPARATE STREAM BUFFERS ───────────────────────────────
         let device = null, server = null;
-        let telemChar = null, waveChar = null, ctrlChar = null;
+        let telemChar = null, waveChar = null, ctrlChar = null, statusChar = null;
         let isConnected = false;
+        let isVirtualConnected = false;
+        let lastEcgSeq = null;
+        let droppedEcgPackets = 0;
+        let lastFallAlertMs = 0;
+        const simBus = typeof BroadcastChannel !== 'undefined'
+          ? new BroadcastChannel('ssai-sense-sim')
+          : null;
 
         // Rolling display buffers
         const ecgSamples = [];
@@ -1537,6 +1549,13 @@
             telemChar = await service.getCharacteristic(CHAR_TELEMETRY);
             waveChar = await service.getCharacteristic(CHAR_WAVEFORM);
             ctrlChar = await service.getCharacteristic(CHAR_CONTROL);
+            try {
+              statusChar = await service.getCharacteristic(CHAR_STATUS);
+              await statusChar.startNotifications();
+              statusChar.addEventListener('characteristicvaluechanged', onStatusFrame);
+            } catch (_) {
+              statusChar = null;
+            }
 
             try {
               const devInfo = await service.getCharacteristic(CHAR_DEVINFO);
@@ -1550,6 +1569,7 @@
             await waveChar.startNotifications();
             waveChar.addEventListener('characteristicvaluechanged', onWaveformFrame);
 
+            isVirtualConnected = false;
             setConnected(true);
             log('Connected to SSAI-SENSE-01! Telemetry streaming.');
           } catch (err) {
@@ -1558,7 +1578,38 @@
           }
         });
 
+        $('btn-virtual-sim').addEventListener('click', () => {
+          if (isVirtualConnected) {
+            isVirtualConnected = false;
+            setConnected(false);
+            log('Disconnected from Virtual Simulator.');
+            return;
+          }
+          if (!simBus) {
+            alert('BroadcastChannel unavailable in this browser.');
+            return;
+          }
+          isVirtualConnected = true;
+          lastEcgSeq = null;
+          droppedEcgPackets = 0;
+          $('fw-badge').textContent = 'FW: v3.0-SIM';
+          setConnected(true);
+          log('Linked to Virtual SSAI-SENSE-01 Simulator (BroadcastChannel).');
+        });
+
+        if (simBus) {
+          simBus.onmessage = (ev) => {
+            if (!isVirtualConnected || !ev.data || !Array.isArray(ev.data.payload)) return;
+            const view = new DataView(new Uint8Array(ev.data.payload).buffer);
+            const syntheticEvent = { target: { value: view } };
+            if (ev.data.type === 'telemetry') onTelemetryFrame(syntheticEvent);
+            else if (ev.data.type === 'ecg') onWaveformFrame(syntheticEvent);
+            else if (ev.data.type === 'status') onStatusFrame(syntheticEvent);
+          };
+        }
+
         function onDisconnected() {
+          isVirtualConnected = false;
           setConnected(false);
           log('Bluetooth disconnected.');
         }
@@ -1567,17 +1618,24 @@
           isConnected = ok;
           const badge = $('conn-badge');
           const btn = $('btn-connect');
+          const simBtn = $('btn-virtual-sim');
           if (ok) {
             badge.className = 'badge connected';
-            badge.innerHTML = '<span class="dot"></span> CONNECTED';
-            btn.textContent = 'Disconnect';
-            btn.className = 'btn btn-danger';
+            badge.innerHTML = isVirtualConnected
+              ? '<span class="dot"></span> SIM LINKED'
+              : '<span class="dot"></span> CONNECTED';
+            btn.textContent = isVirtualConnected ? 'Connect BLE' : 'Disconnect';
+            btn.className = isVirtualConnected ? 'btn btn-primary' : 'btn btn-danger';
+            if (simBtn) {
+              simBtn.textContent = isVirtualConnected ? 'Disconnect Sim' : 'Virtual Sim';
+            }
             $('ecg-overlay').classList.add('hidden');
           } else {
             badge.className = 'badge';
             badge.innerHTML = '<span class="dot"></span> DISCONNECTED';
             btn.textContent = 'Connect BLE';
             btn.className = 'btn btn-primary';
+            if (simBtn) simBtn.textContent = 'Virtual Sim';
             $('val-ecg-hr').innerHTML = '-- <span class="vital-unit">BPM</span>';
             $('val-ppg-hr').innerHTML = '-- <span class="vital-unit">BPM</span>';
             $('val-spo2').innerHTML = '-- <span class="vital-unit">%</span>';
@@ -1627,18 +1685,23 @@
         });
 
         async function sendCmd(cmd, durationSec = selectedDurationSec) {
+          const payload = new Uint8Array([
+            cmd,
+            durationSec & 0xFF,
+            (durationSec >> 8) & 0xFF
+          ]);
+          const durLabel = durationSec === 0 ? 'Continuous (∞)' : `${durationSec}s`;
+          if (isVirtualConnected && simBus) {
+            simBus.postMessage({ type: 'control', payload: Array.from(payload) });
+            log(`Virtual Sim cmd sent: 0x0${cmd.toString(16).toUpperCase()} (${durLabel})`);
+            return;
+          }
           if (!ctrlChar || !isConnected) {
-            log('BLE not connected. Connect first.');
+            log('BLE not connected. Connect BLE or Virtual Sim first.');
             return;
           }
           try {
-            const payload = new Uint8Array([
-              cmd,
-              durationSec & 0xFF,
-              (durationSec >> 8) & 0xFF
-            ]);
             await ctrlChar.writeValueWithResponse(payload);
-            const durLabel = durationSec === 0 ? 'Continuous (∞)' : `${durationSec}s`;
             log(`Command sent: 0x0${cmd.toString(16).toUpperCase()} (${durLabel})`);
           } catch (e) { log('Command failed: ' + e.message); }
         }
@@ -1792,10 +1855,16 @@
           const sysState = v.getUint8(15);
 
           const beatDetected = (flags & 0x01) !== 0;
+          const fallDetected = (flags & 0x02) !== 0;
           const leadOff = (flags & 0x04) !== 0;
           const fingerOff = (flags & 0x08) !== 0;
           const spo2Stabilized = (flags & 0x10) !== 0; // 3 stable windows — locked
           const ppgLowSignal = (flags & 0x20) !== 0; // perfusion index < 0.1%
+
+          if (fallDetected && Date.now() - lastFallAlertMs > 15000) {
+            lastFallAlertMs = Date.now();
+            log('🚨 HARDWARE FALL ALERT (MPU6050 bit 0x02 latched)');
+          }
 
           $('battery-badge').textContent = `BAT: ${battery}%`;
 
@@ -1972,10 +2041,30 @@
           }
         }
 
+        // ── AUXILIARY STATUS RECEIVE (16-byte 6e400006 @ 1 Hz) ──────────────
+        function onStatusFrame(event) {
+          const v = event.target.value;
+          if (v.byteLength < 16 || v.getUint8(0) !== 0x03) return;
+          const pressRaw = v.getUint16(4, true);
+          const deltaRaw = v.getInt16(7, true);
+          const mask = v.getUint8(9);
+          const pressStr = pressRaw > 0 ? `${(pressRaw / 10).toFixed(1)}hPa` : 'OFF';
+          const deltaStr = deltaRaw !== -32768 ? ` Δ${(deltaRaw / 100).toFixed(1)}` : '';
+          const fallStr = (mask & 0x10) ? ' | FALL!' : '';
+          const envEl = $('env-badge');
+          if (envEl) envEl.textContent = `ENV: ${pressStr}${deltaStr}${fallStr}`;
+        }
+
         // ── WAVEFORM RECEIVE (250 Hz) ───────────────────────────────────────
         function onWaveformFrame(event) {
           const v = event.target.value;
-          if (v.byteLength < 4 || v.getUint8(0) !== 0x02) return;
+          if (v.byteLength < 6 || ((v.byteLength - 4) % 2) !== 0 || v.getUint8(0) !== 0x02 || v.getUint8(1) !== 1) return;
+          const seq = v.getUint16(2, true);
+          if (lastEcgSeq !== null && seq !== ((lastEcgSeq + 1) & 0xFFFF)) {
+            droppedEcgPackets++;
+            log(`⚠️ ECG sequence gap: expected ${(lastEcgSeq + 1) & 0xFFFF}, got ${seq}`);
+          }
+          lastEcgSeq = seq;
           const now = Date.now();
           for (let offset = 4; offset + 2 <= v.byteLength; offset += 2) {
             const sampleVal = v.getInt16(offset, true);
@@ -2044,24 +2133,16 @@
               $('ai-qrs-width').style.color = qrsMs <= 110 ? '#38bdf8' : '#fbbf24';
             }
 
-            // 3. Bazett's Formula QTc Calculation
-            // Standard physiology: QT is approx 38-42% of RR interval
-            const curRr = currentRr || (rrHistory.length ? rrHistory[rrHistory.length - 1] : 780);
-            if (curRr >= 350 && curRr <= 1600) {
-              const rrSec = curRr / 1000.0;
-              const qtMs = Math.round(390 * Math.pow(rrSec, 0.4)); // Bazett empirical ventricular repolarization
-              const qtc = Math.round(qtMs / Math.sqrt(rrSec));
-              const qtcEl = $('ai-qtc-val');
-              if (qtcEl) {
-                qtcEl.textContent = `${qtc} ms`;
-                qtcEl.style.color = qtc <= 440 ? '#a855f7' : (qtc <= 460 ? '#fbbf24' : '#f87171');
-              }
-              const prEl = $('ai-pr-val');
-              if (prEl) {
-                const prMs = Math.round(Math.max(120, Math.min(200, 160 * Math.sqrt(rrSec))));
-                prEl.textContent = `${prMs} ms`;
-                prEl.style.color = '#06b6d4';
-              }
+            // 3. Honest PR / QTc placeholder unless waveform P/T boundaries are localized
+            const qtcEl = $('ai-qtc-val');
+            if (qtcEl) {
+              qtcEl.textContent = '—';
+              qtcEl.style.color = '#94a3b8';
+            }
+            const prEl = $('ai-pr-val');
+            if (prEl) {
+              prEl.textContent = '—';
+              prEl.style.color = '#94a3b8';
             }
           }
         }
@@ -2223,12 +2304,20 @@
           const meanPpg = ppgRates.length ? Math.round(ppgRates.reduce((a, b) => a + b, 0) / ppgRates.length) : 0;
           const divergence = (meanPpg > 0 && meanHr > 0) ? Math.abs(meanHr - meanPpg) : 0;
 
+          const rrRange = rrs.length ? (Math.max(...rrs) - Math.min(...rrs)) : 0;
+          const isIrregularRhythm = (rmssd > 80 && pnn50 > 40 && rrRange >= 160) || (rmssd > 80 && pnn50 > 40 && pauseEvents.length > 2);
+
           if (divergence > 18 && meanHr > 105 && meanPpg <= 95) {
             // Optical pulse is normal (e.g. 77 BPM) but ECG spiked (e.g. 126 BPM) -> classic motion/tremor artifact
             rhythm = 'Motion Artifact / False Tachycardia';
             confidence = 92.5;
             severity = 'warn';
             finding = `Electrical ECG registered elevated rate (${meanHr} BPM), but Optical PPG pulse rate was steady at ${meanPpg} BPM (Δ = ${divergence} BPM). Indicates electrode baseline noise or hand tremor rather than genuine physiological tachycardia. True cardiac rate is ~${meanPpg} BPM.`;
+          } else if (isIrregularRhythm) {
+            rhythm = 'Irregular Rhythm / AFib Suspect';
+            confidence = 88.0;
+            severity = 'err';
+            finding = `Elevated beat-to-beat variability (RMSSD: ${rmssd}ms, pNN50: ${pnn50}%, Mean HR: ${meanHr} BPM). Recommend clinical 12-lead ECG.`;
           } else if (meanHr > 100) {
             rhythm = 'Sinus Tachycardia';
             confidence = meanPpg > 95 ? 96.0 : 88.0;
@@ -2239,11 +2328,6 @@
             confidence = 94.0;
             severity = 'warn';
             finding = `Resting rate is ${meanHr} BPM. Typical in athletic conditioning, deep relaxation, or young resting physiology.`;
-          } else if (rmssd > 80 && pnn50 > 40 && pauseEvents.length > 2) {
-            rhythm = 'Irregular Rhythm / AFib Suspect';
-            confidence = 88.0;
-            severity = 'err';
-            finding = `Elevated beat-to-beat variability (RMSSD: ${rmssd}ms, pNN50: ${pnn50}%). Recommend clinical 12-lead ECG.`;
           } else if (pauseEvents.length > 0) {
             rhythm = 'Normal Sinus + Isolated Pauses';
             confidence = 94.6;
@@ -3050,7 +3134,7 @@
           let csv = 'Timestamp_ms,DateTime_ISO,HeartRate_Electrical_BPM,PulseRate_Optical_BPM,SpO2_Percent,SkinTemp_C,RR_Interval_ms,SignalQuality_Percent,LeadOff_Flag\n';
           data.forEach(r => {
             const iso = r.isoTime || new Date(r.t).toISOString();
-            csv += `${r.t},"${iso}",${r.ecgHr || 0},${r.ppgHr || 0},${r.spo2 || 0},${r.tempC || 0},${r.rrMs || 0},100,${r.leadOff || 0}\n`;
+            csv += `${r.t},"${iso}",${r.ecgHr || 0},${r.ppgHr || 0},${r.spo2 || 0},${r.tempC || 0},${r.rrMs || 0},${r.sqi != null ? r.sqi : ''},${r.leadOff || 0}\n`;
           });
           downloadBlob(csv, `SwasthyaSetu_Unified_Telemetry_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.csv`, 'text/csv');
           log(`Exported unified telemetry (${data.length} rows) to CSV.`);
@@ -3063,10 +3147,10 @@
         $('btn-report').addEventListener('click', () => {
           $('report-modal').classList.add('open');
           $('rep-date').textContent = new Date().toLocaleString();
-          $('rep-ecg-hr').textContent = `${ecgHeartRate || 75} BPM`;
-          $('rep-ppg-hr').textContent = `${ppgPulseRate || 75} BPM`;
-          $('rep-spo2').textContent = `${currentSpo2 || 99} %`;
-          $('rep-rr').textContent = `${rrHistory.length ? rrHistory[rrHistory.length - 1] : 790} ms`;
+          $('rep-ecg-hr').textContent = ecgHeartRate > 0 ? `${ecgHeartRate} BPM` : '—';
+          $('rep-ppg-hr').textContent = ppgPulseRate > 0 ? `${ppgPulseRate} BPM` : '—';
+          $('rep-spo2').textContent = currentSpo2 > 0 ? `${currentSpo2} %` : '—';
+          $('rep-rr').textContent = rrHistory.length ? `${rrHistory[rrHistory.length - 1]} ms` : '—';
 
           // Draw ECG trace on standard pink paper
           const repCanvas = $('report-canvas');
@@ -3079,12 +3163,20 @@
           const w = repCanvas.clientWidth, h = repCanvas.clientHeight;
           rCtx.clearRect(0, 0, w, h);
 
+          if (ecgSamples.length < 100) {
+            rCtx.fillStyle = '#64748b';
+            rCtx.font = '13px sans-serif';
+            rCtx.textAlign = 'center';
+            rCtx.fillText('No ECG waveform captured (connect device or record >= 100 samples)', w / 2, h / 2);
+            return;
+          }
+
           // Black/Dark Red medical line
           rCtx.strokeStyle = '#881337';
           rCtx.lineWidth = 1.6;
           rCtx.beginPath();
 
-          const source = ecgSamples.length >= 100 ? ecgSamples : generateSyntheticStrip();
+          const source = ecgSamples;
           const stepX = w / (source.length - 1);
           const midY = h / 2;
 
@@ -3107,23 +3199,6 @@
         $('btn-close-report').addEventListener('click', () => {
           $('report-modal').classList.remove('open');
         });
-
-        function generateSyntheticStrip() {
-          // Generates 750 points (3 seconds) of clean Lead I waveform if none buffered
-          const strip = [];
-          for (let b = 0; b < 4; b++) {
-            for (let t = 0; t < 200; t++) {
-              let v = 0;
-              if (t >= 30 && t <= 50) v = 40 * Math.sin((t - 30) * Math.PI / 20); // P
-              else if (t >= 75 && t <= 80) v = -30; // Q
-              else if (t >= 80 && t <= 90) v = 320 * Math.sin((t - 80) * Math.PI / 10); // R
-              else if (t >= 90 && t <= 95) v = -60; // S
-              else if (t >= 120 && t <= 160) v = 60 * Math.sin((t - 120) * Math.PI / 40); // T
-              strip.push(v);
-            }
-          }
-          return strip;
-        }
 
         // ── GSAP & LENIS WORKSTATION ENHANCEMENTS ──────────────────────────
         window.addEventListener('DOMContentLoaded', () => {

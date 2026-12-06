@@ -45,7 +45,8 @@
 }
 
 html {
-    scroll-behavior: smooth;
+    scroll-behavior: auto;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
 }
@@ -55,7 +56,7 @@ body {
     background: var(--bg-primary);
     color: var(--text-primary);
     line-height: 1.6;
-    overflow-x: hidden;
+    overflow-x: clip;
 }
 
 a { color: var(--accent-cyan); text-decoration: none; transition: color 0.3s; }
@@ -147,6 +148,7 @@ code {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 20px;
 }
 
 .nav-logo {
@@ -155,6 +157,8 @@ code {
     gap: 10px;
     text-decoration: none;
     color: var(--text-primary);
+    flex-shrink: 0;
+    white-space: nowrap;
 }
 
 .logo-icon { font-size: 1.6rem; }
@@ -170,13 +174,15 @@ code {
 .nav-links {
     display: flex;
     align-items: center;
-    gap: 32px;
+    gap: 18px;
+    flex-wrap: nowrap;
 }
 
 .nav-links a {
     color: var(--text-secondary);
-    font-size: 0.9rem;
+    font-size: 0.86rem;
     font-weight: 500;
+    white-space: nowrap;
     transition: color 0.3s;
 }
 
@@ -185,9 +191,10 @@ code {
 .nav-cta {
     background: var(--gradient-primary) !important;
     color: white !important;
-    padding: 8px 20px !important;
+    padding: 7px 14px !important;
     border-radius: 8px;
     font-weight: 600 !important;
+    white-space: nowrap;
     transition: transform 0.3s, box-shadow 0.3s !important;
 }
 
@@ -1399,4 +1406,109 @@ code {
     .section-header h2 { font-size: 1.8rem; }
 
     .phone-frame { width: 240px; }
+}
+
+
+/* ── INTERACTIVE 3D HARDWARE STUDIO (SHOWCASE) ──────── */
+.hardware-3d-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    background: rgba(10, 15, 30, 0.85);
+    border: 1px solid rgba(6, 182, 212, 0.28);
+    border-radius: 20px;
+    padding: 14px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+}
+
+.hardware-3d-stage {
+    position: relative;
+    height: 360px;
+    border-radius: 14px;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 45%, #111c36, #060913);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.hardware-3d-hint {
+    position: absolute;
+    bottom: 8px;
+    left: 10px;
+    right: 10px;
+    text-align: center;
+    font-size: 0.72rem;
+    color: rgba(226, 232, 240, 0.82);
+    background: rgba(6, 10, 20, 0.65);
+    padding: 4px 10px;
+    border-radius: 8px;
+    pointer-events: none;
+}
+
+.hw-3d-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+}
+
+.hw-chip-btn {
+    padding: 5px 10px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    background: rgba(15, 23, 42, 0.85);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.hw-chip-btn:hover,
+.hw-chip-btn.active {
+    border-color: var(--accent-cyan);
+    background: rgba(6, 182, 212, 0.18);
+    color: #67e8f9;
+}
+
+.hw-3d-oled-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    background: rgba(5, 8, 16, 0.8);
+    padding: 10px;
+    border-radius: 12px;
+    border: 1px solid var(--border-subtle);
+}
+
+.hw-oled-screen {
+    border: 2px solid #1e293b;
+    border-radius: 8px;
+    padding: 4px;
+    background: #02050a;
+}
+
+.hw-oled-screen canvas {
+    width: 160px;
+    height: 80px;
+    image-rendering: pixelated;
+    display: block;
+}
+
+.hw-inspector-card {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(6, 182, 212, 0.06);
+    border: 1px solid rgba(6, 182, 212, 0.22);
+    font-size: 0.8rem;
+}
+
+.hw-inspector-card h4 {
+    color: var(--accent-cyan);
+    font-size: 0.85rem;
+    margin-bottom: 3px;
+}
+
+@media (max-width: 600px) {
+    .hardware-3d-stage { height: 290px; }
 }

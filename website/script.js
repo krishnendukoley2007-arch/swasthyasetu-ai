@@ -25,13 +25,13 @@ navLinks.querySelectorAll('a').forEach(link => {
     });
 });
 
-// ── SMOOTH SCROLL FOR ANCHOR LINKS ─────────────────────
+// ── NORMAL NATIVE ANCHOR SCROLL ─────────────────────────
 document.querySelectorAll('a[href^="#"]').forEach(anchor => {
     anchor.addEventListener('click', function (e) {
         e.preventDefault();
         const target = document.querySelector(this.getAttribute('href'));
         if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            target.scrollIntoView({ behavior: 'auto', block: 'start' });
         }
     });
 });
@@ -249,260 +249,297 @@ if (ecgCanvas) {
     heroEcg.draw();
 }
 
-// Phone demo ECG
+// ── INTERACTIVE 3D HARDWARE + LIVE OLED + PHONE DEMO + REAL WEB BLE ────
 const demoEcgCanvas = document.getElementById('demoEcgCanvas');
-if (demoEcgCanvas) {
-    const demoEcg = new ECGWaveform(demoEcgCanvas, 'rgba(16, 185, 129, 0.8)', 1.5);
-    demoEcg.draw();
-}
-
-// ── ANIMATED HEART RATE IN PHONE DEMO ──────────────────
 const demoHR = document.getElementById('demoHR');
-if (demoHR) {
-    setInterval(() => {
-        // Simulate slight HR variation 70–76
-        const hr = 70 + Math.floor(Math.random() * 7);
-        demoHR.textContent = hr;
-    }, 2000);
+const demoSpo2 = document.getElementById('demoSpo2');
+const demoTemp = document.getElementById('demoTemp');
+const demoTriageBadge = document.getElementById('demoTriageBadge');
+const demoTriageScore = document.getElementById('demoTriageScore');
+const demoQualityFill = document.getElementById('demoQualityFill');
+const demoQualityText = document.getElementById('demoQualityText');
+const demoProvenance = document.getElementById('demoProvenance');
+
+const showcaseOledCanvas = document.getElementById('showcaseOledCanvas');
+const showcase3dStage = document.getElementById('showcase3dStage');
+const webConnectBtn = document.getElementById('webConnectBtn');
+const webConnectStatus = document.getElementById('webConnectStatus');
+
+const realSamples = [];
+const SAMPLE_HZ = 250;
+const WINDOW_S = 4;
+let isBleStreaming = false;
+let showcaseDemoEcg = null;
+
+if (demoEcgCanvas) {
+    showcaseDemoEcg = new ECGWaveform(demoEcgCanvas, 'rgba(16, 185, 129, 0.85)', 1.7);
+    showcaseDemoEcg.draw();
 }
 
-// ── STAGGER ANIMATIONS ON FEATURE CARDS ────────────────
-document.querySelectorAll('.features-grid .feature-card').forEach((card, i) => {
-    card.style.transitionDelay = `${i * 0.08}s`;
+function updatePhoneDemoUI({ hr, spo2, tempC, quality, isDemo, leadOff, fingerOff }) {
+    if (demoProvenance) {
+        demoProvenance.textContent = isDemo ? '● DEMO' : '● ESP32 LIVE';
+    }
+    const cleanHr = hr > 0 && !(leadOff && fingerOff) ? hr : 0;
+    const cleanSpo2 = spo2 > 0 && !fingerOff ? spo2 : 0;
+    const cleanTemp = tempC > 25 ? tempC : 0;
+
+    if (demoHR) demoHR.textContent = cleanHr > 0 ? String(cleanHr) : '—';
+    if (demoSpo2) demoSpo2.textContent = cleanSpo2 > 0 ? String(cleanSpo2) : '—';
+    if (demoTemp) demoTemp.textContent = cleanTemp > 25 ? cleanTemp.toFixed(1) : '—';
+
+    const sqiPct = Math.max(0, Math.min(100, Math.round(quality || 0)));
+    if (demoQualityFill) demoQualityFill.style.width = `${sqiPct}%`;
+    if (demoQualityText) demoQualityText.textContent = `Signal Quality: ${sqiPct > 0 ? sqiPct + '%' : '—'}`;
+
+    if (window.SwasthyaRisk && demoTriageBadge && demoTriageScore) {
+        const res = window.SwasthyaRisk.assess({
+            sample: {
+                heartRateBpm: cleanHr,
+                spo2Percent: cleanSpo2,
+                temperatureC: cleanTemp,
+                ecgSignalQuality: sqiPct / 100,
+                isDemo,
+            },
+            ageYears: 35,
+            flags: [],
+            symptoms: [],
+        });
+        const icons = { GREEN: '🟢', YELLOW: '🟡', RED: '🔴' };
+        demoTriageBadge.textContent = `${icons[res.band] || '🟢'} ${res.bandLabel.toUpperCase()}`;
+        demoTriageScore.textContent = `Score: ${res.score}/100`;
+    }
+}
+
+// Mount Interactive 3D Hardware Twin + OLED Mirror on showcase
+let showcaseOledTwin = null;
+let showcaseViewer3d = null;
+
+if (window.SSAIOledTwin && showcaseOledCanvas) {
+    showcaseOledTwin = new window.SSAIOledTwin.OledTwinEngine({
+        canvas: showcaseOledCanvas,
+        fastBoot: true,
+        onBootComplete: () => {
+            if (!isBleStreaming && showcaseOledTwin && showcaseOledTwin.sysState === 0 && !showcaseOledTwin.chargerConnected) {
+                showcaseOledTwin.startMode(window.SSAIOledTwin.MEASURE_DUAL, 0);
+            }
+        },
+        onSampleBatch: ({ ecgSamples }) => {
+            if (isBleStreaming) return;
+            for (const s of ecgSamples) realSamples.push(s);
+            const keep = SAMPLE_HZ * WINDOW_S;
+            if (realSamples.length > keep) realSamples.splice(0, realSamples.length - keep);
+        },
+        onTelemetry: (pkt) => {
+            if (isBleStreaming) return;
+            updatePhoneDemoUI({
+                hr: pkt.hr || 74,
+                spo2: pkt.spo2 || (pkt.fingerOff ? 0 : 98),
+                tempC: pkt.tempC || 0,
+                quality: pkt.quality || (pkt.leadOff ? 0 : 92),
+                isDemo: true,
+                leadOff: pkt.leadOff,
+                fingerOff: pkt.fingerOff,
+            });
+        },
+    });
+    showcaseOledTwin.startLoop();
+}
+
+if (window.SSAIHardware3D && showcase3dStage) {
+    showcaseViewer3d = new window.SSAIHardware3D.Hardware3DViewer({
+        container: showcase3dStage,
+        oledTwin: showcaseOledTwin,
+        onSelectPart: (info) => {
+            const box = document.getElementById('showcaseInspector');
+            if (!box) return;
+            box.innerHTML = `
+                <h4>${info.name}</h4>
+                <div style="font-family:monospace;font-size:0.72rem;color:#34d399;margin-bottom:4px;">${info.bus} · ${info.pins}</div>
+                <p style="margin-bottom:6px;color:var(--text-secondary);">${info.role}</p>
+                <button class="hw-chip-btn active" type="button" id="showcaseInspectorAct">${info.actionLabel}</button>`;
+            const actBtn = document.getElementById('showcaseInspectorAct');
+            if (actBtn && showcaseOledTwin) {
+                actBtn.addEventListener('click', () => {
+                    if (info.actionType === 'reboot') showcaseOledTwin.reboot();
+                    else if (info.actionType === 'nextPage') showcaseOledTwin.pressButton('btn2');
+                    else if (info.actionType === 'toggleLeads') { showcaseOledTwin.leadOff = !showcaseOledTwin.leadOff; }
+                    else if (info.actionType === 'toggleFinger') { showcaseOledTwin.fingerPresent = !showcaseOledTwin.fingerPresent; }
+                    else if (info.actionType === 'toggleCharger') showcaseOledTwin.setChargerConnected(!showcaseOledTwin.chargerConnected);
+                    else if (info.actionType === 'toggleMlx') { showcaseOledTwin.mlxFound = !showcaseOledTwin.mlxFound; }
+                    else if (info.actionType === 'startTemp') showcaseOledTwin.startMode(3, 5000);
+                    else if (info.actionType === 'pressBtn1') showcaseOledTwin.pressButton('btn1');
+                    else if (info.actionType === 'pressBtn2') showcaseOledTwin.pressButton('btn2');
+                    else if (info.actionType === 'pressBtn3') showcaseOledTwin.pressButton('btn3');
+                    else if (info.actionType === 'pressBtn4') showcaseOledTwin.pressButton('btn4');
+                });
+            }
+        },
+    });
+
+    document.querySelectorAll('.sc-cam').forEach(btn => {
+        btn.addEventListener('click', () => showcaseViewer3d.setCameraPreset(btn.dataset.preset));
+    });
+    const scXray = document.getElementById('scBtnXray');
+    if (scXray) {
+        scXray.addEventListener('click', () => {
+            showcaseViewer3d.setXray(!showcaseViewer3d.xrayMode);
+            scXray.classList.toggle('active', showcaseViewer3d.xrayMode);
+        });
+    }
+    const scExplode = document.getElementById('scExplodeSlider');
+    if (scExplode) {
+        scExplode.addEventListener('input', (e) => {
+            const pct = Number(e.target.value);
+            const lbl = document.getElementById('scExplodePct');
+            if (lbl) lbl.textContent = `${pct}%`;
+            showcaseViewer3d.setExplode(pct / 100);
+        });
+    }
+    const scOrbit = document.getElementById('scAutoOrbit');
+    if (scOrbit) {
+        scOrbit.addEventListener('change', (e) => showcaseViewer3d.setAutoRotate(e.target.checked));
+    }
+}
+
+document.querySelectorAll('.sc-hw-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        if (!showcaseOledTwin) return;
+        const b = btn.dataset.btn;
+        if (b === 'audio') {
+            const on = !showcaseOledTwin.audioEnabled;
+            showcaseOledTwin.enableAudio(on);
+            btn.textContent = on ? '🔊 Buzzer ON' : '🔊 Buzzer';
+            btn.classList.toggle('active', on);
+        } else if (b === 'charger') {
+            showcaseOledTwin.setChargerConnected(!showcaseOledTwin.chargerConnected);
+            btn.classList.toggle('active', showcaseOledTwin.chargerConnected);
+            btn.textContent = showcaseOledTwin.chargerConnected ? '🔌 USB Plugged' : '🔌 USB Safe';
+        } else {
+            showcaseOledTwin.pressButton(b);
+            if (showcaseViewer3d) showcaseViewer3d._animateTouchPress(b.replace('btn', 'touch'));
+        }
+    });
 });
 
-document.querySelectorAll('.hardware-specs .spec-card').forEach((card, i) => {
-    card.style.transitionDelay = `${i * 0.1}s`;
-});
+function drawRealEcg() {
+    if (!isBleStreaming || !this || !this.canvas) return;
+    requestAnimationFrame(() => drawRealEcg.call(this));
+    const { ctx, canvas } = this;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (realSamples.length < 2) return;
 
-document.querySelectorAll('.permissions-table .perm-row').forEach((row, i) => {
-    row.style.transitionDelay = `${i * 0.1}s`;
-});
+    let lo = Infinity, hi = -Infinity;
+    for (const s of realSamples) { if (s < lo) lo = s; if (s > hi) hi = s; }
+    const span = Math.max(200, hi - lo);
+    const mid = (hi + lo) / 2;
+    const yPad = canvas.height * 0.15;
+    const h = canvas.height, w = canvas.width;
 
-// ── PARALLAX ON HARDWARE IMAGE ─────────────────────────
-const hwImg = document.getElementById('hardwareImg');
-if (hwImg) {
-    window.addEventListener('scroll', () => {
-        const rect = hwImg.getBoundingClientRect();
-        if (rect.top < window.innerHeight && rect.bottom > 0) {
-            const progress = (window.innerHeight - rect.top) / (window.innerHeight + rect.height);
-            hwImg.style.transform = `scale(1) translateY(${(progress - 0.5) * 20}px)`;
+    ctx.beginPath();
+    ctx.strokeStyle = this.color;
+    ctx.lineWidth = this.lineWidth;
+    ctx.lineJoin = 'round';
+    for (let i = 0; i < realSamples.length; i++) {
+        const x = (i / (SAMPLE_HZ * WINDOW_S - 1)) * w;
+        const y = h / 2 - ((realSamples[i] - mid) / (span / 2)) * (h / 2 - yPad);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+}
+
+// Unified ESP32 Web Bluetooth connection (exact 0x01..0x04/0x00 protocol)
+if (webConnectBtn && window.SSAIBle) {
+    const ble = new window.SSAIBle.SSAIBluetoothClient({
+        onStatus: (st) => {
+            if (st === 'CONNECTED') {
+                isBleStreaming = true;
+                realSamples.length = 0;
+                webConnectBtn.textContent = 'Disconnect ESP32';
+                webConnectStatus.textContent = 'LIVE STREAMING';
+                webConnectStatus.style.color = 'var(--accent-green)';
+                if (showcaseOledTwin) showcaseOledTwin.setBleStatus(true, true);
+                if (showcaseDemoEcg) showcaseDemoEcg.draw = drawRealEcg.bind(showcaseDemoEcg);
+            } else if (st === 'PAIRING' || st === 'CONNECTING') {
+                webConnectStatus.textContent = st;
+                webConnectStatus.style.color = 'var(--accent-amber)';
+            }
+        },
+        onTelemetry: (pkt) => {
+            if (showcaseOledTwin) showcaseOledTwin.ingestExternalTelemetry(pkt);
+            updatePhoneDemoUI({
+                hr: pkt.hr, spo2: pkt.spo2, tempC: pkt.tempC,
+                quality: pkt.quality, isDemo: false, leadOff: pkt.leadOff, fingerOff: pkt.fingerOff,
+            });
+        },
+        onStatusFrame: (st) => {
+            if (showcaseOledTwin) showcaseOledTwin.ingestExternalStatus(st);
+        },
+        onWaveform: (frame) => {
+            if (showcaseOledTwin) showcaseOledTwin.pushExternalEcgSamples(frame.samples);
+            for (const s of frame.samples) realSamples.push(s);
+            const keep = SAMPLE_HZ * WINDOW_S;
+            if (realSamples.length > keep) realSamples.splice(0, realSamples.length - keep);
+        },
+        onDisconnect: () => {
+            isBleStreaming = false;
+            webConnectBtn.textContent = 'Connect ESP32';
+            webConnectStatus.textContent = 'DISCONNECTED';
+            webConnectStatus.style.color = 'var(--text-muted)';
+            if (showcaseOledTwin) showcaseOledTwin.setBleStatus(false, false);
+            if (demoProvenance) demoProvenance.textContent = '● DEMO';
+            if (showcaseDemoEcg) {
+                showcaseDemoEcg.draw = ECGWaveform.prototype.draw.bind(showcaseDemoEcg);
+                showcaseDemoEcg.draw();
+            }
+        },
+    });
+
+    webConnectBtn.addEventListener('click', async () => {
+        if (ble.connected) {
+            await ble.disconnect();
+            return;
+        }
+        try {
+            await ble.connect();
+            await ble.sendCommand(window.SSAIBle.OPCODE.DUAL, 0);
+        } catch (err) {
+            console.error('Bluetooth error:', err);
+            alert('Web Bluetooth: ' + err.message);
         }
     });
 }
 
-// ── SMOOTH REVEAL FOR SECTION HEADERS ──────────────────
+// Stagger animations on feature cards
+document.querySelectorAll('.features-grid .feature-card').forEach((card, i) => {
+    card.style.transitionDelay = `${i * 0.08}s`;
+});
+document.querySelectorAll('.hardware-specs .spec-card').forEach((card, i) => {
+    card.style.transitionDelay = `${i * 0.1}s`;
+});
+document.querySelectorAll('.permissions-table .perm-row').forEach((row, i) => {
+    row.style.transitionDelay = `${i * 0.1}s`;
+});
+// Ensure deep-linked or scrolled elements never get stuck invisible at opacity:0
+function revealVisibleElements() {
+    document.querySelectorAll('.animate-in:not(.visible)').forEach(el => {
+        const r = el.getBoundingClientRect();
+        if (r.top < window.innerHeight + 60 && r.bottom > -200) {
+            el.classList.add('visible');
+        }
+    });
+}
+window.addEventListener('scroll', revealVisibleElements, { passive: true });
+setTimeout(revealVisibleElements, 120);
+
 document.querySelectorAll('.section-header').forEach(header => {
     header.classList.add('animate-in');
     observer.observe(header);
 });
 
-// ── WEB BLUETOOTH INTEGRATION ─────────────────────────
-const webConnectBtn = document.getElementById('webConnectBtn');
-const webConnectStatus = document.getElementById('webConnectStatus');
-
-if (webConnectBtn) {
-    const SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
-    const CHAR_VITALS = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
-    const CHAR_ECG    = '6e400004-b5a3-f393-e0a9-e50e24dcca9e';
-    const CHAR_CTRL   = '6e400005-b5a3-f393-e0a9-e50e24dcca9e';
-
-    let btDevice = null;
-    let btServer = null;
-    let ctrlChar = null;
-    let isStreaming = false;
-
-    // We'll store incoming real samples here
-    const realSamples = [];
-    const SAMPLE_HZ = 250;
-    const WINDOW_S = 4;
-    
-    // Original fake HR interval id
-    let fakeHrInterval = null;
-
-    if (demoHR) {
-        fakeHrInterval = setInterval(() => {
-            if (isStreaming) return; // Skip if we have real data
-            const hr = 70 + Math.floor(Math.random() * 7);
-            demoHR.textContent = hr;
-        }, 2000);
-    }
-
-    webConnectBtn.addEventListener('click', async () => {
-        if (btDevice && btDevice.gatt.connected) {
-            // Disconnect
-            if (ctrlChar && isStreaming) {
-                try { await ctrlChar.writeValueWithResponse(new Uint8Array([0xA0])); } catch(e) {}
-            }
-            btDevice.gatt.disconnect();
-            return;
-        }
-
-        if (!navigator.bluetooth) {
-            alert('Web Bluetooth is not supported in this browser. Please use Chrome or Edge on a desktop or Android device.');
-            return;
-        }
-
-        try {
-            webConnectBtn.textContent = 'Scanning...';
-            webConnectStatus.textContent = 'PAIRING';
-            webConnectStatus.style.color = 'var(--accent-amber)';
-
-            btDevice = await navigator.bluetooth.requestDevice({
-                filters: [{ name: 'SSAI-SENSE-01' }],
-                optionalServices: [SERVICE],
-            });
-
-            btDevice.addEventListener('gattserverdisconnected', onDisconnect);
-
-            webConnectBtn.textContent = 'Connecting...';
-            btServer = await btDevice.gatt.connect();
-            const svc = await btServer.getPrimaryService(SERVICE);
-            
-            const vitalsChar = await svc.getCharacteristic(CHAR_VITALS);
-            const ecgChar = await svc.getCharacteristic(CHAR_ECG);
-            ctrlChar = await svc.getCharacteristic(CHAR_CTRL);
-
-            await vitalsChar.startNotifications();
-            vitalsChar.addEventListener('characteristicvaluechanged', onTelemetry);
-            
-            await ecgChar.startNotifications();
-            ecgChar.addEventListener('characteristicvaluechanged', onRealEcg);
-
-            // Start stream
-            await ctrlChar.writeValueWithResponse(new Uint8Array([0xA1]));
-            isStreaming = true;
-
-            webConnectBtn.textContent = 'Disconnect ESP32';
-            webConnectBtn.style.background = 'rgba(239, 68, 68, 0.1)';
-            webConnectBtn.style.color = 'var(--accent-red)';
-            webConnectStatus.textContent = 'LIVE STREAMING';
-            webConnectStatus.style.color = 'var(--accent-green)';
-            
-            // Switch UI to real mode
-            document.querySelector('.demo-live').textContent = '● ESP32 LIVE';
-
-            // Hijack the demoEcg drawing loop
-            if (demoEcg) {
-                demoEcg.draw = drawRealEcg.bind(demoEcg);
-            }
-
-        } catch (error) {
-            console.error('Bluetooth error:', error);
-            onDisconnect();
-            alert('Failed to connect: ' + error.message);
-        }
-    });
-
-    function onDisconnect() {
-        isStreaming = false;
-        webConnectBtn.textContent = 'Connect ESP32';
-        webConnectBtn.style.background = 'var(--gradient-primary)';
-        webConnectBtn.style.color = 'white';
-        webConnectStatus.textContent = 'DISCONNECTED';
-        webConnectStatus.style.color = 'var(--text-muted)';
-        document.querySelector('.demo-live').textContent = '● DEMO';
-        
-        // Restore demo drawing
-        if (demoEcg) {
-            demoEcg.draw = ECGWaveform.prototype.draw.bind(demoEcg);
-            demoEcg.draw();
-        }
-    }
-
-    function onTelemetry(event) {
-        const v = event.target.value;
-        if (v.byteLength !== 20 || v.getUint8(0) !== 0x01) return;
-
-        const hr = v.getUint8(2);
-        const spo2 = v.getUint8(3);
-        const temp = v.getInt16(4, true) / 100;
-        const qual = v.getUint8(8);
-
-        if (hr > 0 && demoHR) demoHR.textContent = hr;
-        
-        // Update other DOM elements if they have IDs, right now we just use demoHR
-        // Could easily add IDs to SpO2 and Temp in the HTML
-    }
-
-    function onRealEcg(event) {
-        const v = event.target.value;
-        if (v.byteLength < 4 || v.getUint8(0) !== 0x02) return;
-
-        for (let o = 4; o + 2 <= v.byteLength; o += 2) {
-            realSamples.push(v.getInt16(o, true));
-        }
-        
-        const keep = SAMPLE_HZ * WINDOW_S;
-        if (realSamples.length > keep) {
-            realSamples.splice(0, realSamples.length - keep);
-        }
-    }
-
-    function drawRealEcg() {
-        if (!isStreaming) return; // Fallback handled in onDisconnect
-        
-        requestAnimationFrame(() => drawRealEcg.call(this));
-        
-        const { ctx, canvas } = this;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-        if (realSamples.length < 2) return;
-
-        let lo = Infinity, hi = -Infinity;
-        for (const s of realSamples) {
-            if (s < lo) lo = s;
-            if (s > hi) hi = s;
-        }
-        
-        const span = Math.max(1, hi - lo);
-        const mid = (hi + lo) / 2;
-        const yPad = canvas.height * 0.15;
-        const h = canvas.height;
-        const w = canvas.width;
-
-        ctx.beginPath();
-        ctx.strokeStyle = this.color;
-        ctx.lineWidth = this.lineWidth;
-        ctx.lineJoin = 'round';
-
-        for (let i = 0; i < realSamples.length; i++) {
-            const x = (i / (SAMPLE_HZ * WINDOW_S - 1)) * w;
-            const norm = (realSamples[i] - mid) / (span / 2);
-            const y = h / 2 - norm * (h / 2 - yPad);
-            
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-        }
-        ctx.stroke();
-
-        // Glow
-        ctx.strokeStyle = this.color.replace(/[\d.]+\)$/, '0.3)');
-        ctx.lineWidth = this.lineWidth + 2;
-        ctx.stroke();
-    }
-}
-
 console.log('🏥 SwasthyaSetu AI — Website loaded successfully');
 
-// ── GSAP & LENIS INTEGRATION ────────────────────────────
-try {
-    if (typeof Lenis !== 'undefined') {
-        const lenis = new Lenis({
-            duration: 1.1,
-            easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
-            smoothWheel: true
-        });
-        function raf(time) {
-            lenis.raf(time);
-            requestAnimationFrame(raf);
-        }
-        requestAnimationFrame(raf);
-    }
-} catch (e) {
-    console.warn('Lenis initialization skipped:', e);
-}
-
+// ── HERO ENTRANCE ANIMATION ──────────────────────────────
 try {
     if (typeof gsap !== 'undefined') {
         gsap.from('#hero .hero-badges', { opacity: 0, y: -20, duration: 0.7, ease: 'power2.out' });

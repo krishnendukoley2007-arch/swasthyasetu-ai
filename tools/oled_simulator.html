@@ -3,872 +3,1728 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SwasthyaSetu AI — ESP32 Hardware OLED & Audio Simulator</title>
+  <title>SwasthyaSetu AI — SSAI-SENSE-01 Hardware &amp; OLED Simulator</title>
   <style>
+    /* Tech Innovation Palette: #0066ff electric blue, #00ffff cyan, #1e1e1e dark surfaces */
     :root {
-      --bg: #0b1118;
-      --panel: #131d27;
-      --panel-border: #1e2d3d;
-      --accent: #00e5ff;
-      --led-off: #0b2236;
-      --led-on: #00d9ff;
+      --bg: #0a0e14;
+      --surface: #141920;
+      --surface-elevated: #1b222c;
+      --border: #283344;
+      --electric-blue: #0066ff;
+      --neon-cyan: #00ffff;
       --oled-bg: #03080d;
       --oled-pix: #d9f7ff;
-      --oled-glow: rgba(0, 229, 255, 0.55);
-      --text: #e2e8f0;
-      --text-muted: #7e94a8;
-      --btn-bg: #1c2834;
-      --btn-hover: #273747;
-      --btn-active: #00b4d8;
+      --oled-glow: rgba(0, 255, 255, 0.45);
+      --text: #ffffff;
+      --text-muted: #94a3b8;
+      --shell: #dad6cc;
+      --shell-edge: #b4afa3;
+      --shell-cavity: #171c22;
+      --pcb-dark: #1d232b;
+      --pcb-red: #b91c1c;
+      --pcb-blue: #1d4ed8;
+      --pcb-purple: #6d28d9;
+      --amber: #d97706;
+      --danger: #ef4444;
+      --ok: #10b981;
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
-      background: var(--bg);
+      background-color: var(--bg);
+      background-image:
+        linear-gradient(rgba(0, 102, 255, 0.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 102, 255, 0.05) 1px, transparent 1px);
+      background-size: 28px 28px;
       color: var(--text);
       font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
       min-height: 100vh;
+      padding: 20px 16px 36px;
       display: flex;
       flex-direction: column;
       align-items: center;
-      padding: 24px 16px;
+      user-select: none;
     }
 
     header {
       text-align: center;
-      margin-bottom: 24px;
+      max-width: 1180px;
+      width: 100%;
+      margin-bottom: 18px;
     }
 
     header h1 {
-      font-size: 1.6rem;
-      font-weight: 700;
-      letter-spacing: 1px;
-      color: #ffffff;
+      font-size: 1.55rem;
+      font-weight: 800;
+      letter-spacing: 0.6px;
       display: flex;
       align-items: center;
       justify-content: center;
       gap: 10px;
+      flex-wrap: wrap;
     }
 
-    header h1 span {
-      background: linear-gradient(135deg, #00e5ff, #0077b6);
+    header h1 span.accent {
+      background: linear-gradient(135deg, var(--neon-cyan), var(--electric-blue));
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
     }
 
     header p {
       color: var(--text-muted);
-      font-size: 0.9rem;
+      font-size: 0.86rem;
       margin-top: 4px;
     }
 
-    .main-layout {
+    .toolbar-row {
+      margin-top: 10px;
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .pill-btn {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 0.76rem;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+
+    .pill-btn:hover { border-color: var(--electric-blue); background: #222c3a; }
+    .pill-btn.active { border-color: var(--neon-cyan); color: var(--neon-cyan); background: rgba(0, 255, 255, 0.08); }
+    .pill-btn.warn { border-color: #ef4444; color: #fda4af; }
+    .pill-btn.warn:hover { background: rgba(239, 68, 68, 0.18); }
+
+    .workspace {
       display: flex;
       flex-wrap: wrap;
-      gap: 32px;
+      gap: 24px;
       justify-content: center;
       align-items: flex-start;
-      max-width: 1100px;
+      max-width: 1220px;
       width: 100%;
     }
 
-    /* Hardware Enclosure */
-    .device-chassis {
-      background: radial-gradient(circle at 50% 20%, #202b37 0%, #111720 100%);
-      border: 3px solid #2d3e50;
-      box-shadow: 0 20px 45px rgba(0,0,0,0.7), inset 0 1px 2px rgba(255,255,255,0.15);
-      border-radius: 36px;
-      padding: 28px 24px 32px;
+    /* ============================================================
+       CROSS-SHAPED ("+" BAND-AID) PHYSICAL HARDWARE ENCLOSURE
+       Matches hardware/design/3d-enclosure-render.jpg & Rev-B IO
+       ============================================================ */
+    .device-stage {
       display: flex;
       flex-direction: column;
       align-items: center;
+      gap: 12px;
+      flex: 0 0 auto;
+    }
+
+    .cross-chassis {
+      display: grid;
+      grid-template-columns: 152px 286px 152px;
+      grid-template-rows: 132px 194px 146px;
       position: relative;
-      width: 380px;
+      filter: drop-shadow(0 22px 42px rgba(0, 0, 0, 0.72));
     }
 
-    .screws {
-      position: absolute;
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: #475569;
-      box-shadow: inset 1px 1px 2px #000;
+    .arm {
+      background: linear-gradient(180deg, #e5e1d8 0%, var(--shell) 100%);
+      border: 3px solid var(--shell-edge);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 10px;
     }
-    .screws.tl { top: 14px; left: 16px; }
-    .screws.tr { top: 14px; right: 16px; }
-    .screws.bl { bottom: 14px; left: 16px; }
-    .screws.br { bottom: 14px; right: 16px; }
 
-    .brand-stamp {
-      font-size: 0.75rem;
-      letter-spacing: 2px;
-      color: #64748b;
-      font-weight: 700;
-      margin-bottom: 14px;
+    /* Seamless cross junction without internal seams */
+    .arm-top {
+      grid-column: 2;
+      grid-row: 1;
+      border-bottom: none;
+      border-radius: 16px 16px 0 0;
+      padding-bottom: 6px;
+    }
+
+    .arm-left {
+      grid-column: 1;
+      grid-row: 2;
+      border-right: none;
+      border-radius: 16px 0 0 16px;
+      padding-right: 6px;
+    }
+
+    .arm-center {
+      grid-column: 2;
+      grid-row: 2;
+      background: linear-gradient(160deg, #e7e3da 0%, #cfcbc0 100%);
+      border: none;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 2;
+    }
+
+    .arm-right {
+      grid-column: 3;
+      grid-row: 2;
+      border-left: none;
+      border-radius: 0 16px 16px 0;
+      padding-left: 6px;
+    }
+
+    .arm-bottom {
+      grid-column: 2;
+      grid-row: 3;
+      border-top: none;
+      border-radius: 0 0 16px 16px;
+      padding-top: 6px;
+    }
+
+    /* Cutaway interior cavity */
+    .cavity {
+      width: 100%;
+      height: 100%;
+      background: var(--shell-cavity);
+      border: 2px solid #2b313b;
+      border-radius: 10px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px;
+      box-shadow: inset 0 4px 12px rgba(0, 0, 0, 0.85);
+      transition: background 0.2s ease;
+    }
+
+    .cross-chassis.closed-shell .cavity {
+      background: linear-gradient(160deg, #d7d3c8 0%, #c4c0b4 100%);
+      border-color: #aba699;
+      box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.55);
+    }
+
+    .cross-chassis.closed-shell .pcb-detail {
+      opacity: 0.14;
+      pointer-events: none;
+    }
+
+    .cross-chassis.closed-shell .sensor-aperture {
+      opacity: 1 !important;
+      pointer-events: auto !important;
+    }
+
+    /* Nameplates matching the CAD model ("ECG", "Band-Aid") */
+    .arm-plate {
+      font-size: 0.64rem;
+      font-weight: 800;
+      letter-spacing: 1px;
       text-transform: uppercase;
+      padding: 2px 8px;
+      border-radius: 4px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #fff;
+      text-align: center;
+    }
+    .plate-ecg { background: #1e3a8a; border-color: #60a5fa; }
+    .plate-bandaid { background: #b45309; border-color: #fbbf24; }
+    .plate-ppg { background: #4c1d95; border-color: #a78bfa; }
+    .plate-pwr { background: #1f2937; border-color: #64748b; }
+
+    /* Interactive sensor modules inside the arms */
+    .module-chip {
+      width: 100%;
+      border-radius: 6px;
+      padding: 5px 6px;
+      font-family: monospace;
+      font-size: 0.62rem;
+      color: #e2e8f0;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+      transition: transform 0.08s ease, box-shadow 0.15s ease;
+    }
+    .module-chip:hover { transform: translateY(-1px); }
+
+    .mod-ad8232 {
+      background: linear-gradient(135deg, #b91c1c, #7f1d1d);
+      border-color: #f87171;
+    }
+    .mod-ad8232.leadoff {
+      filter: saturate(0.45);
+      border-style: dashed;
+      border-color: #fca5a5;
     }
 
-    /* Screen Bezel */
-    .oled-bezel {
-      background: #020406;
-      border: 3px solid #1a232f;
+    .trs-jack {
+      width: 34px;
+      height: 12px;
+      background: #111827;
+      border: 1px solid #4b5563;
+      border-radius: 3px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.55rem;
+      color: #9ca3af;
+    }
+
+    .mod-ppg {
+      background: linear-gradient(135deg, #5b21b6, #3b0764);
+      border-color: #a78bfa;
+      width: 150px;
+    }
+
+    .ppg-glass {
+      width: 68px;
+      height: 24px;
       border-radius: 12px;
-      padding: 10px 10px 14px;
-      box-shadow: inset 0 4px 12px rgba(0,0,0,0.9), 0 2px 6px rgba(255,255,255,0.05);
+      background: #090d16;
+      border: 2px solid #4c1d95;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
       position: relative;
+      overflow: hidden;
+      transition: box-shadow 0.15s ease;
+    }
+    .ppg-led {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #3b0a14;
+      transition: all 0.1s ease;
+    }
+    .ppg-glass.active-led {
+      box-shadow: 0 0 14px rgba(239, 68, 68, 0.85), inset 0 0 10px rgba(239, 68, 68, 0.6);
+      border-color: #ef4444;
+    }
+    .ppg-glass.active-led .ppg-led.red {
+      background: #ff2a4b;
+      box-shadow: 0 0 8px #ff2a4b;
+    }
+    .ppg-glass.active-led .ppg-led.ir {
+      background: #dc2626;
+      box-shadow: 0 0 6px #dc2626;
+    }
+    .finger-badge {
+      position: absolute;
+      inset: 0;
+      background: rgba(251, 191, 36, 0.22);
+      border: 1px dashed #fbbf24;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.54rem;
+      font-weight: 700;
+      color: #fde68a;
+    }
+    .ppg-glass.has-finger .finger-badge { display: flex; }
+
+    .mod-mlx {
+      background: linear-gradient(135deg, #1d4ed8, #1e3a8a);
+      border-color: #60a5fa;
+      width: 112px;
+      flex-direction: row;
+      justify-content: space-between;
+      padding: 4px 8px;
+    }
+    .mlx-lens {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #e2e8f0, #64748b 65%, #1e293b 100%);
+      border: 2px solid #93c5fd;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .mlx-lens::after {
+      content: "";
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #0f172a;
+      border: 1px solid #38bdf8;
+    }
+
+    .mod-lipo {
+      background: linear-gradient(135deg, #27303f, #111827);
+      border-color: #64748b;
+      width: 100%;
+    }
+
+    .usb-port {
+      width: 28px;
+      height: 11px;
+      background: #9ca3af;
+      border: 1px solid #374151;
+      border-radius: 2px;
+      font-size: 0.5rem;
+      color: #111827;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Center OLED Bezel & ESP32 Hub */
+    .oled-hub {
+      background: #0c1017;
+      border: 2px solid #263142;
+      border-radius: 10px;
+      padding: 8px 10px 10px;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65), inset 0 2px 6px rgba(0, 0, 0, 0.9);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: 274px;
     }
 
     .screen-meta {
+      width: 100%;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 6px;
-      padding: 0 4px;
-    }
-
-    .screen-tag {
-      font-size: 0.65rem;
-      color: #475569;
+      margin-bottom: 5px;
       font-family: monospace;
-      letter-spacing: 1px;
+      font-size: 0.62rem;
+      color: #64748b;
     }
 
-    /* Virtual Status LED */
-    .led-cluster {
+    .led-buzzer-cluster {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 10px;
     }
-    .led-label {
-      font-size: 0.65rem;
-      color: #64748b;
-      font-family: monospace;
-      font-weight: bold;
+
+    .hw-indicator {
+      display: flex;
+      align-items: center;
+      gap: 4px;
     }
+
     .hardware-led {
-      width: 10px;
-      height: 10px;
+      width: 9px;
+      height: 9px;
       border-radius: 50%;
-      background: var(--led-off);
+      background: #0b2236;
       border: 1px solid #1e293b;
       transition: background 0.04s, box-shadow 0.04s;
     }
     .hardware-led.lit {
-      background: var(--led-on);
-      box-shadow: 0 0 10px var(--led-on), 0 0 18px #00e5ff;
+      background: var(--neon-cyan);
+      box-shadow: 0 0 8px var(--neon-cyan), 0 0 14px var(--electric-blue);
     }
 
-    /* OLED Canvas: 128x64 display scaled 4x = 512x256 */
+    .buzzer-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #1e293b;
+      border: 1px solid #475569;
+      transition: all 0.04s;
+    }
+    .buzzer-dot.ringing {
+      background: #f59e0b;
+      box-shadow: 0 0 9px #f59e0b;
+      transform: scale(1.15);
+    }
+
     .canvas-wrapper {
       position: relative;
-      width: 320px;
-      height: 160px;
+      width: 256px;
+      height: 128px;
       background: var(--oled-bg);
-      border-radius: 4px;
+      border: 2px solid #1b2738;
+      border-radius: 3px;
       overflow: hidden;
-      box-shadow: inset 0 0 18px rgba(0, 180, 216, 0.08);
+      box-shadow: inset 0 0 14px rgba(0, 255, 255, 0.08);
     }
 
     canvas#oled {
-      width: 100%;
-      height: 100%;
+      width: 256px;
+      height: 128px;
       image-rendering: pixelated;
       image-rendering: crisp-edges;
       display: block;
-      filter: drop-shadow(0 0 1.2px var(--oled-glow));
+      filter: drop-shadow(0 0 1px var(--oled-glow));
     }
 
-    .scanlines {
-      position: absolute;
-      top: 0; left: 0; right: 0; bottom: 0;
-      background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%);
-      background-size: 100% 4px;
-      pointer-events: none;
-      opacity: 0.45;
-    }
-
-    /* Hardware Buttons Container */
-    .button-bank {
-      margin-top: 24px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 16px;
-      width: 100%;
-    }
-
-    .nav-buttons-row {
+    .oled-caption {
+      margin-top: 5px;
+      font-size: 0.6rem;
+      color: #64748b;
+      font-family: monospace;
       display: flex;
       justify-content: space-between;
       width: 100%;
-      padding: 0 12px;
-      gap: 18px;
     }
 
+    /* Tactile Push Buttons positioned on the cross arms */
     .hw-btn {
-      background: linear-gradient(180deg, #2a3746 0%, #1a232e 100%);
-      border: 2px solid #3b4d61;
-      border-radius: 12px;
-      color: #f1f5f9;
+      background: linear-gradient(180deg, #2b3848 0%, #17202b 100%);
+      border: 2px solid #41556b;
+      border-radius: 10px;
+      color: #f8fafc;
       font-weight: 700;
-      font-size: 0.85rem;
-      padding: 12px 14px;
+      font-size: 0.7rem;
+      padding: 6px 8px;
       cursor: pointer;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 4px;
-      box-shadow: 0 6px 0 #101720, 0 8px 14px rgba(0,0,0,0.6);
-      transition: all 0.06s ease;
+      gap: 2px;
+      box-shadow: 0 4px 0 #0c1219, 0 6px 10px rgba(0, 0, 0, 0.55);
+      transition: transform 0.05s ease, box-shadow 0.05s ease, border-color 0.08s ease;
       touch-action: manipulation;
+      width: 100%;
     }
-
-    .hw-btn:hover {
-      background: linear-gradient(180deg, #324354 0%, #1f2a37 100%);
-      border-color: #4b627b;
-    }
-
+    .hw-btn:hover { border-color: #60a5fa; }
     .hw-btn:active, .hw-btn.active {
-      transform: translateY(4px);
-      box-shadow: 0 2px 0 #101720, 0 3px 6px rgba(0,0,0,0.5);
-      border-color: var(--accent);
-      color: var(--accent);
+      transform: translateY(3px);
+      box-shadow: 0 1px 0 #0c1219, 0 2px 4px rgba(0, 0, 0, 0.45);
+      border-color: var(--neon-cyan);
+      color: var(--neon-cyan);
     }
-
-    .hw-btn .btn-num {
-      font-size: 0.65rem;
+    .hw-btn .pin {
+      font-size: 0.56rem;
+      font-family: monospace;
       color: #94a3b8;
       font-weight: 600;
-      letter-spacing: 0.5px;
     }
-
     .hw-btn.main-btn {
-      width: 180px;
-      padding: 14px 18px;
-      background: linear-gradient(180deg, #0284c7 0%, #0369a1 100%);
-      border-color: #38bdf8;
-      box-shadow: 0 6px 0 #075985, 0 8px 16px rgba(2, 132, 199, 0.4);
+      width: 176px;
+      background: linear-gradient(180deg, #0066ff 0%, #0044b3 100%);
+      border-color: #60a5fa;
+      box-shadow: 0 4px 0 #002970, 0 6px 14px rgba(0, 102, 255, 0.4);
     }
-
-    .hw-btn.main-btn:hover {
-      background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
-    }
-
+    .hw-btn.main-btn .pin { color: #dbeafe; }
     .hw-btn.main-btn:active, .hw-btn.main-btn.active {
-      box-shadow: 0 2px 0 #075985;
-      transform: translateY(4px);
-    }
-
-    .hw-btn.nav-btn {
-      flex: 1;
+      box-shadow: 0 1px 0 #002970;
+      color: #ffffff;
+      border-color: var(--neon-cyan);
     }
 
     .button-legend {
-      margin-top: 10px;
       font-size: 0.72rem;
-      color: #64748b;
+      color: var(--text-muted);
       text-align: center;
-      line-height: 1.4;
+      line-height: 1.45;
+      background: rgba(20, 25, 32, 0.85);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 10px;
+      max-width: 560px;
     }
 
-    /* Simulation Control Board */
+    /* ============================================================
+       CONTROLS + WIRE INSPECTOR PANEL
+       ============================================================ */
     .controls-panel {
-      background: var(--panel);
-      border: 1px solid var(--panel-border);
-      border-radius: 20px;
-      padding: 24px;
-      flex: 1;
-      min-width: 340px;
-      max-width: 520px;
-      box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px 20px;
+      flex: 1 1 390px;
+      min-width: 330px;
+      max-width: 560px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
     }
 
-    .controls-panel h2 {
-      font-size: 1.15rem;
-      font-weight: 600;
-      margin-bottom: 18px;
-      padding-bottom: 10px;
-      border-bottom: 1px solid var(--panel-border);
+    .panel-head {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
     }
 
-    .controls-panel h2 .badge {
-      font-size: 0.7rem;
-      background: rgba(0, 229, 255, 0.15);
-      color: var(--accent);
+    .panel-head h2 {
+      font-size: 1.05rem;
+      font-weight: 700;
+    }
+
+    .live-badge {
+      font-size: 0.68rem;
+      font-family: monospace;
+      font-weight: 700;
       padding: 3px 8px;
       border-radius: 6px;
-      border: 1px solid rgba(0, 229, 255, 0.3);
+      background: rgba(0, 255, 255, 0.12);
+      color: var(--neon-cyan);
+      border: 1px solid rgba(0, 255, 255, 0.3);
     }
 
-    .control-group {
-      margin-bottom: 18px;
-    }
-
-    .control-label {
-      font-size: 0.8rem;
-      font-weight: 600;
-      color: #94a3b8;
+    .tabs {
       display: flex;
-      justify-content: space-between;
-      margin-bottom: 6px;
+      gap: 6px;
+      background: #0d1117;
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
     }
 
-    .control-label .val {
-      color: var(--accent);
-      font-family: monospace;
-    }
-
-    input[type="range"] {
-      width: 100%;
-      height: 6px;
-      border-radius: 3px;
-      background: #1e293b;
-      outline: none;
-      -webkit-appearance: none;
-    }
-    input[type="range"]::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      width: 16px;
-      height: 16px;
-      border-radius: 50%;
-      background: var(--accent);
+    .tab-btn {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 0.76rem;
+      font-weight: 600;
+      padding: 7px 8px;
+      border-radius: 7px;
       cursor: pointer;
-      box-shadow: 0 0 6px var(--accent);
+    }
+
+    .tab-btn.active {
+      background: var(--electric-blue);
+      color: #fff;
+    }
+
+    .tab-pane { display: none; flex-direction: column; gap: 10px; }
+    .tab-pane.active { display: flex; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
     }
 
     .toggle-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 8px 12px;
-      background: #0f172a;
+      padding: 8px 10px;
+      background: #0e131a;
       border-radius: 8px;
-      border: 1px solid #1e293b;
-      margin-bottom: 10px;
+      border: 1px solid #222c3a;
       cursor: pointer;
+      gap: 8px;
     }
-    .toggle-row:hover { border-color: #334155; }
-    .toggle-row span { font-size: 0.85rem; font-weight: 500; }
+    .toggle-row span { font-size: 0.78rem; font-weight: 500; }
 
-    .switch {
-      position: relative;
-      display: inline-block;
-      width: 40px;
-      height: 22px;
-    }
+    .switch { position: relative; display: inline-block; width: 36px; height: 20px; flex-shrink: 0; }
     .switch input { opacity: 0; width: 0; height: 0; }
     .slider {
-      position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0;
-      background-color: #334155;
-      transition: .2s;
-      border-radius: 22px;
+      position: absolute; cursor: pointer; inset: 0;
+      background-color: #334155; transition: 0.18s; border-radius: 20px;
     }
     .slider:before {
-      position: absolute; content: ""; height: 16px; width: 16px; left: 3px; bottom: 3px;
-      background-color: white;
-      transition: .2s;
-      border-radius: 50%;
+      position: absolute; content: ""; height: 14px; width: 14px; left: 3px; bottom: 3px;
+      background-color: #fff; transition: 0.18s; border-radius: 50%;
     }
-    input:checked + .slider { background-color: #0284c7; }
-    input:checked + .slider:before { transform: translateX(18px); }
+    input:checked + .slider { background-color: var(--electric-blue); }
+    input:checked + .slider:before { transform: translateX(16px); }
 
-    .action-btn-row {
+    .control-group {
+      background: #0e131a;
+      border: 1px solid #222c3a;
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+
+    .control-label {
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--text-muted);
       display: flex;
-      gap: 10px;
-      margin-top: 20px;
+      justify-content: space-between;
+      margin-bottom: 5px;
+    }
+    .control-label .val {
+      color: var(--neon-cyan);
+      font-family: monospace;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      height: 5px;
+      border-radius: 3px;
+      background: #253041;
+      outline: none;
+      -webkit-appearance: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--neon-cyan);
+      cursor: pointer;
+      box-shadow: 0 0 6px var(--neon-cyan);
+    }
+
+    select {
+      width: 100%;
+      background: #141b24;
+      color: #fff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 0.78rem;
+      outline: none;
+    }
+    select:focus { border-color: var(--electric-blue); }
+
+    .action-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
     }
 
     .sub-btn {
       flex: 1;
-      padding: 10px;
+      min-width: 120px;
+      padding: 9px 10px;
       border-radius: 8px;
       border: 1px solid #334155;
-      background: #1e293b;
-      color: var(--text);
+      background: #1c2533;
+      color: #fff;
       font-weight: 600;
-      font-size: 0.8rem;
+      font-size: 0.76rem;
       cursor: pointer;
-      transition: all 0.15s;
+      transition: all 0.14s;
     }
-    .sub-btn:hover { background: #334155; border-color: #64748b; }
-    .sub-btn.reboot { border-color: #e11d48; color: #fda4af; }
-    .sub-btn.reboot:hover { background: #e11d48; color: white; }
+    .sub-btn:hover { background: #263244; border-color: var(--electric-blue); }
+    .sub-btn.reboot { border-color: #ef4444; color: #fecaca; }
+    .sub-btn.reboot:hover { background: #dc2626; color: #fff; }
+    .sub-btn.cmd { font-family: monospace; font-size: 0.72rem; padding: 6px 8px; min-width: 90px; }
+
+    .wire-box {
+      background: #090d13;
+      border: 1px solid #222c3a;
+      border-radius: 8px;
+      padding: 10px;
+      font-family: monospace;
+      font-size: 0.72rem;
+      line-height: 1.5;
+    }
+
+    .hex-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 6px;
+    }
+    .hex-byte {
+      background: #131b26;
+      border: 1px solid #263449;
+      border-radius: 4px;
+      padding: 2px 5px;
+      color: var(--neon-cyan);
+    }
+    .hex-byte span {
+      display: block;
+      font-size: 0.56rem;
+      color: #64748b;
+    }
+
+    .serial-log {
+      height: 155px;
+      overflow-y: auto;
+      background: #06090e;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      padding: 8px;
+      font-family: monospace;
+      font-size: 0.68rem;
+      color: #a7f3d0;
+      line-height: 1.45;
+      user-select: text;
+    }
 
     .audio-notice {
-      margin-top: 14px;
-      padding: 8px 12px;
-      background: rgba(0, 229, 255, 0.08);
-      border-left: 3px solid var(--accent);
-      font-size: 0.75rem;
-      color: #94a3b8;
+      padding: 8px 10px;
+      background: rgba(0, 102, 255, 0.1);
+      border-left: 3px solid var(--electric-blue);
+      font-size: 0.73rem;
+      color: #cbd5e1;
       border-radius: 0 6px 6px 0;
+    }
+
+    @media (max-width: 660px) {
+      .cross-chassis {
+        transform: scale(0.62);
+        transform-origin: top center;
+        margin-bottom: -165px;
+      }
     }
   </style>
 </head>
 <body>
 
   <header>
-    <h1><span>SWASTHYASETU AI</span> — HARDWARE SIMULATOR</h1>
-    <p>Real-time 128x64 OLED display, Piezo PWM Buzzer, GPIO2 LED, and 3-Button Navigation</p>
+    <h1><span>SSAI-SENSE-01</span> — HARDWARE &amp; OLED SIMULATOR</h1>
+    <p>Cross-Enclosure Hardware Model (Rev-B) &bull; Pixel-Exact 128&times;64 SSD1306 + 5&times;7 Font &bull; 250 Hz ECG/PPG &amp; BLE Frame Inspector</p>
+    <div class="toolbar-row">
+      <button class="pill-btn active" id="btnViewMode" type="button">PCB Cutaway View</button>
+      <button class="pill-btn" id="btnAudioEnable" type="button">🔊 Enable Buzzer Audio</button>
+      <button class="pill-btn warn" id="btnRebootTop" type="button">⚡ Power Cycle / Boot</button>
+    </div>
   </header>
 
-  <div class="main-layout">
+  <div class="workspace">
 
-    <!-- Handheld Device Enclosure -->
-    <div class="device-chassis">
-      <div class="screws tl"></div>
-      <div class="screws tr"></div>
-      <div class="screws bl"></div>
-      <div class="screws br"></div>
+    <!-- ============================================================
+         PHYSICAL CROSS-SHAPED BAND-AID ENCLOSURE MODEL
+         ============================================================ -->
+    <div class="device-stage">
+      <div class="cross-chassis" id="crossChassis">
 
-      <div class="brand-stamp">SSAI-SENSE Rev-B</div>
-
-      <!-- OLED Bezel -->
-      <div class="oled-bezel">
-        <div class="screen-meta">
-          <div class="screen-tag">SSD1306 128x64</div>
-          <div class="led-cluster">
-            <span class="led-label">LED GPIO2</span>
-            <div class="hardware-led" id="hwLed"></div>
+        <!-- TOP ARM: MAX30102 OPTICAL PPG -->
+        <div class="arm arm-top">
+          <div class="cavity">
+            <div class="arm-plate plate-ppg">PPG / MAX30102</div>
+            <div class="module-chip mod-ppg sensor-aperture" id="padFingerToggle" title="Click to place/remove finger on MAX30102">
+              <div class="ppg-glass has-finger" id="ppgGlass">
+                <div class="ppg-led red"></div>
+                <div class="ppg-led ir"></div>
+                <div class="finger-badge">FINGER ON</div>
+              </div>
+              <span id="lblPpgArm">GPIO26/27 &bull; Tap to Lift Finger</span>
+            </div>
           </div>
         </div>
 
-        <div class="canvas-wrapper">
-          <canvas id="oled" width="128" height="64"></canvas>
-          <div class="scanlines"></div>
+        <!-- LEFT ARM: AD8232 ECG + BTN3 (< BACK / MUTE) -->
+        <div class="arm arm-left">
+          <div class="cavity">
+            <div class="module-chip mod-ad8232 pcb-detail" id="padLeadToggle" title="Click to attach/detach ECG leads">
+              <div class="trs-jack">3.5mm</div>
+              <span>AD8232</span>
+              <span id="lblEcgArm">LEADS OK</span>
+            </div>
+            <button class="hw-btn" id="btn3" type="button">
+              <span class="pin">GPIO14 (BTN3)</span>
+              <span>&lt; BACK / MUTE</span>
+            </button>
+            <div class="arm-plate plate-ecg">ECG</div>
+          </div>
         </div>
+
+        <!-- CENTER HUB: SSD1306 128x64 OLED + LED + BUZZER -->
+        <div class="arm arm-center">
+          <div class="oled-hub">
+            <div class="screen-meta">
+              <span>SSD1306 128&times;64 (1-bit)</span>
+              <div class="led-buzzer-cluster">
+                <div class="hw-indicator" title="GPIO25 Piezo Buzzer">
+                  <span>BZ</span>
+                  <div class="buzzer-dot" id="hwBuzzer"></div>
+                </div>
+                <div class="hw-indicator" title="GPIO2 Status LED">
+                  <span>LED</span>
+                  <div class="hardware-led" id="hwLed"></div>
+                </div>
+              </div>
+            </div>
+            <div class="canvas-wrapper">
+              <canvas id="oled" width="128" height="64"></canvas>
+            </div>
+            <div class="oled-caption">
+              <span id="oledStateTag">STATE: BOOT</span>
+              <span id="oledSoundTag">SND: ON</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT ARM: TP4056 + LIPO + BTN2 (NEXT > / HOME) -->
+        <div class="arm arm-right">
+          <div class="cavity">
+            <div class="module-chip mod-lipo pcb-detail">
+              <div style="display:flex;justify-content:space-between;width:100%;align-items:center;">
+                <span>503450</span>
+                <div class="usb-port">USB</div>
+              </div>
+              <span id="lblBattArm">LiPo 88% (4.07V)</span>
+            </div>
+            <button class="hw-btn" id="btn2" type="button">
+              <span class="pin">GPIO13 (BTN2)</span>
+              <span>NEXT &gt; / HOME</span>
+            </button>
+            <div class="arm-plate plate-pwr">PWR / TP4056</div>
+          </div>
+        </div>
+
+        <!-- BOTTOM ARM: BTN1 (START / STOP) + MLX90614 ("Band-Aid") -->
+        <div class="arm arm-bottom">
+          <div class="cavity">
+            <button class="hw-btn main-btn" id="btn1" type="button">
+              <span class="pin">GPIO12 (BTN1)</span>
+              <span>START / STOP</span>
+            </button>
+            <div class="module-chip mod-mlx pcb-detail">
+              <div>
+                <div style="font-weight:700;">MLX90614</div>
+                <div id="lblTempArm">36.8&deg;C IR</div>
+              </div>
+              <div class="mlx-lens"></div>
+            </div>
+            <div class="arm-plate plate-bandaid">Band-Aid</div>
+          </div>
+        </div>
+
       </div>
 
-      <!-- Physical Buttons -->
-      <div class="button-bank">
-        <button class="hw-btn main-btn" id="btn1">
-          <span class="btn-num">GPIO 12 (BTN 1)</span>
-          <span>START / STOP</span>
-        </button>
-
-        <div class="nav-buttons-row">
-          <button class="hw-btn nav-btn" id="btn3">
-            <span class="btn-num">GPIO 14 (BTN 3)</span>
-            <span>&lt; BACK / MUTE</span>
-          </button>
-
-          <button class="hw-btn nav-btn" id="btn2">
-            <span class="btn-num">GPIO 13 (BTN 2)</span>
-            <span>NEXT &gt; / HOME</span>
-          </button>
-        </div>
-
-        <div class="button-legend">
-          <b>Controls:</b> Click or Hold buttons.<br>
-          <b>Keys:</b> Space/Enter = BTN1 | Left Arrow = BTN3 | Right Arrow = BTN2
-        </div>
+      <div class="button-legend">
+        <b>Controls:</b> Click or Hold (800 ms) hardware buttons, or click the <b>PPG glass / AD8232 jack</b> directly.<br>
+        <b>Keyboard:</b> <code>Space</code>/<code>Enter</code> = BTN1 (hold 0.8s for Continuous/Dual/Stop) &bull;
+        <code>&larr;</code>/<code>A</code> = BTN3 (hold = Mute) &bull;
+        <code>&rarr;</code>/<code>D</code> = BTN2 (hold = Home)
       </div>
     </div>
 
-    <!-- Simulation Control Board -->
+    <!-- ============================================================
+         SIMULATION CONTROL & WIRE INSPECTOR PANEL
+         ============================================================ -->
     <div class="controls-panel">
-      <h2>
-        <span>Sensor & Hardware Testbench</span>
-        <span class="badge">LIVE ENGINE</span>
-      </h2>
-
-      <!-- Toggles -->
-      <label class="toggle-row">
-        <span>Finger Placed on MAX30102 PPG</span>
-        <div class="switch">
-          <input type="checkbox" id="chkFinger" checked>
-          <span class="slider"></span>
-        </div>
-      </label>
-
-      <label class="toggle-row">
-        <span>AD8232 ECG Leads Attached</span>
-        <div class="switch">
-          <input type="checkbox" id="chkEcgLeads" checked>
-          <span class="slider"></span>
-        </div>
-      </label>
-
-      <label class="toggle-row">
-        <span>BLE Smartphone App Connected</span>
-        <div class="switch">
-          <input type="checkbox" id="chkBle">
-          <span class="slider"></span>
-        </div>
-      </label>
-
-      <!-- Sliders -->
-      <div class="control-group">
-        <div class="control-label">
-          <span>Battery Level</span>
-          <span class="val" id="valBatt">88%</span>
-        </div>
-        <input type="range" id="rngBatt" min="5" max="100" value="88">
+      <div class="panel-head">
+        <h2>Sensor &amp; Wire Testbench</h2>
+        <span class="live-badge" id="badgeCadence">250 Hz DSP &bull; LIVE</span>
       </div>
 
-      <div class="control-group">
-        <div class="control-label">
-          <span>Patient Heart Rate</span>
-          <span class="val" id="valHr">74 BPM</span>
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="tab-sensors" type="button">Sensors &amp; Vitals</button>
+        <button class="tab-btn" data-tab="tab-faults" type="button">Faults &amp; Hardware</button>
+        <button class="tab-btn" data-tab="tab-ble" type="button">BLE &amp; Serial</button>
+      </div>
+
+      <!-- TAB 1: SENSORS & VITALS -->
+      <div class="tab-pane active" id="tab-sensors">
+        <div class="grid-2">
+          <label class="toggle-row">
+            <span>Finger on MAX30102</span>
+            <div class="switch">
+              <input type="checkbox" id="chkFinger" checked>
+              <span class="slider"></span>
+            </div>
+          </label>
+          <label class="toggle-row">
+            <span>AD8232 ECG Leads</span>
+            <div class="switch">
+              <input type="checkbox" id="chkEcgLeads" checked>
+              <span class="slider"></span>
+            </div>
+          </label>
         </div>
-        <input type="range" id="rngHr" min="45" max="150" value="74">
-      </div>
 
-      <div class="control-group">
-        <div class="control-label">
-          <span>SpO₂ Saturation</span>
-          <span class="val" id="valSpo2">98%</span>
+        <label class="toggle-row">
+          <span>BLE Smartphone Connected (SSAI-SENSE-01)</span>
+          <div class="switch">
+            <input type="checkbox" id="chkBle">
+            <span class="slider"></span>
+          </div>
+        </label>
+
+        <div class="control-group">
+          <div class="control-label">
+            <span>ECG Rhythm &amp; Signal Profile</span>
+            <span class="val" id="valProfile">Normal Sinus</span>
+          </div>
+          <select id="selEcgProfile">
+            <option value="nsr">Normal Sinus Rhythm (Clean P-QRS-T)</option>
+            <option value="afib">AFib / Irregular R-R Scatter</option>
+            <option value="pvc">Periodic Ventricular Ectopic (PVC)</option>
+            <option value="mains50">50 Hz Mains Interference (Noisy)</option>
+            <option value="wander">Baseline Wander (Respiration/Motion)</option>
+          </select>
         </div>
-        <input type="range" id="rngSpo2" min="80" max="100" value="98">
-      </div>
 
-      <div class="control-group">
-        <div class="control-label">
-          <span>Body Temperature</span>
-          <span class="val" id="valTemp">36.8 °C</span>
+        <div class="control-group">
+          <div class="control-label">
+            <span>Patient Heart Rate</span>
+            <span class="val" id="valHr">74 BPM</span>
+          </div>
+          <input type="range" id="rngHr" min="45" max="160" value="74">
         </div>
-        <input type="range" id="rngTemp" min="340" max="410" value="368">
-      </div>
 
-      <div class="control-group">
-        <div class="control-label">
-          <span>Piezo Buzzer Audio Volume</span>
-          <span class="val" id="valVol">60%</span>
+        <div class="grid-2">
+          <div class="control-group">
+            <div class="control-label">
+              <span>SpO₂ Saturation</span>
+              <span class="val" id="valSpo2">98%</span>
+            </div>
+            <input type="range" id="rngSpo2" min="80" max="100" value="98">
+          </div>
+          <div class="control-group">
+            <div class="control-label">
+              <span>Body Temperature</span>
+              <span class="val" id="valTemp">36.8 &deg;C</span>
+            </div>
+            <input type="range" id="rngTemp" min="340" max="410" value="368">
+          </div>
         </div>
-        <input type="range" id="rngVol" min="0" max="100" value="60">
+
+        <div class="grid-2">
+          <div class="control-group">
+            <div class="control-label">
+              <span>Li-Po Battery</span>
+              <span class="val" id="valBatt">88%</span>
+            </div>
+            <input type="range" id="rngBatt" min="5" max="100" value="88">
+          </div>
+          <div class="control-group">
+            <div class="control-label">
+              <span>Buzzer Volume</span>
+              <span class="val" id="valVol">60%</span>
+            </div>
+            <input type="range" id="rngVol" min="0" max="100" value="60">
+          </div>
+        </div>
+
+        <div class="action-row">
+          <button class="sub-btn reboot" id="btnReboot" type="button">⚡ Power Cycle / Boot</button>
+          <button class="sub-btn" id="btnSoundToggle" type="button">🔊 Mute Sound</button>
+        </div>
       </div>
 
-      <div class="action-btn-row">
-        <button class="sub-btn reboot" id="btnReboot">⚡ Power Cycle / Boot Intro</button>
-        <button class="sub-btn" id="btnSoundToggle">🔊 Toggle Sound (Mute)</button>
+      <!-- TAB 2: FAULTS & HARDWARE -->
+      <div class="tab-pane" id="tab-faults">
+        <div class="grid-2">
+          <label class="toggle-row">
+            <span>MLX90614 Connected</span>
+            <div class="switch">
+              <input type="checkbox" id="chkMlxFound" checked>
+              <span class="slider"></span>
+            </div>
+          </label>
+          <label class="toggle-row">
+            <span>MAX30102 Connected</span>
+            <div class="switch">
+              <input type="checkbox" id="chkMaxFound" checked>
+              <span class="slider"></span>
+            </div>
+          </label>
+        </div>
+
+        <div class="grid-2">
+          <label class="toggle-row">
+            <span>BME280 Aux Found</span>
+            <div class="switch">
+              <input type="checkbox" id="chkBmeFound">
+              <span class="slider"></span>
+            </div>
+          </label>
+          <label class="toggle-row">
+            <span>MPU6050 Aux Found</span>
+            <div class="switch">
+              <input type="checkbox" id="chkMpuFound">
+              <span class="slider"></span>
+            </div>
+          </label>
+        </div>
+
+        <label class="toggle-row">
+          <span>Low Optical Perfusion (PI &lt; 0.1%)</span>
+          <div class="switch">
+            <input type="checkbox" id="chkLowPerfusion">
+            <span class="slider"></span>
+          </div>
+        </label>
+
+        <div class="grid-2">
+          <label class="toggle-row">
+            <span>Fast SpO₂ Lock (1s Demo)</span>
+            <div class="switch">
+              <input type="checkbox" id="chkFastPpg">
+              <span class="slider"></span>
+            </div>
+          </label>
+          <label class="toggle-row">
+            <span>4 Hz Real I²C OLED Rate</span>
+            <div class="switch">
+              <input type="checkbox" id="chkRealI2cRate">
+              <span class="slider"></span>
+            </div>
+          </label>
+        </div>
+
+        <label class="toggle-row">
+          <span>TP4056 Charger Connected (Blocks ECG)</span>
+          <div class="switch">
+            <input type="checkbox" id="chkChargerOn">
+            <span class="slider"></span>
+          </div>
+        </label>
+
+        <div class="control-group">
+          <div class="control-label">
+            <span>BME280 Barometric 3h Delta</span>
+            <span class="val" id="valBaroDelta">0.0 hPa</span>
+          </div>
+          <input type="range" id="rngBaroDelta" min="-60" max="20" value="0">
+        </div>
+
+        <div class="action-row">
+          <button class="sub-btn" id="btnSimFall" type="button">🚨 Trigger MPU6050 Fall (0x02)</button>
+        </div>
+
+        <div class="audio-notice">
+          <b>Hardware Parity Note:</b> Toggling <code>MLX90614</code> or <code>MAX30102</code> off affects both the boot <code>AI HARDWARE DIAG</code> screen and the <code>SYSTEM STATUS</code> page. Checking <b>4 Hz Real I²C OLED Rate</b> reproduces the physical 100 kHz I²C display refresh cadence (`250 ms` steady / `50 ms` animation burst). Checking <b>TP4056 Charger</b> enforces the `§13.2` ECG hardware safety interlock.
+        </div>
       </div>
 
-      <div class="audio-notice">
-        <b>Web Audio Note:</b> Browser sound requires a click to initialize. Click anywhere or press Power Cycle to hear the ~4.2 s C-major startup melody synced with the boot animation!
+      <!-- TAB 3: BLE & SERIAL -->
+      <div class="tab-pane" id="tab-ble">
+        <div class="wire-box">
+          <div style="display:flex;justify-content:space-between;color:#94a3b8;">
+            <span>GATT Control (6e400005) Write Commands:</span>
+            <span id="lblBleConn">ADV</span>
+          </div>
+          <div class="action-row" style="margin-top:6px;">
+            <button class="sub-btn cmd" data-cmd="1" type="button">0x01 SpO₂</button>
+            <button class="sub-btn cmd" data-cmd="2" type="button">0x02 ECG</button>
+            <button class="sub-btn cmd" data-cmd="3" type="button">0x03 Temp</button>
+            <button class="sub-btn cmd" data-cmd="4" type="button">0x04 Dual</button>
+            <button class="sub-btn cmd" data-cmd="0" type="button">0x00 Stop</button>
+          </div>
+        </div>
+
+        <div class="wire-box">
+          <div style="display:flex;justify-content:space-between;">
+            <span style="color:#94a3b8;">20-Byte Telemetry Frame (6e400003 @ 4 Hz):</span>
+            <span id="lblTxFrames" style="color:var(--neon-cyan);">Tx: 0</span>
+          </div>
+          <div class="hex-grid" id="bleHexGrid"></div>
+          <div id="bleDecodedSummary" style="margin-top:6px;color:#cbd5e1;font-size:0.68rem;"></div>
+          <div id="bleStatusSummary" style="margin-top:4px;color:#93c5fd;font-size:0.66rem;"></div>
+        </div>
+
+        <div>
+          <div style="font-size:0.72rem;color:var(--text-muted);margin-bottom:4px;font-family:monospace;">ESP32 Serial Monitor (115200 baud):</div>
+          <div class="serial-log" id="serialLog"></div>
+        </div>
+      </div>
+
+      <div class="audio-notice" id="audioNotice">
+        <b>Audio Ready Tip:</b> Browsers block sound until your first click. Click <b>Enable Buzzer Audio</b> or <b>Power Cycle / Boot</b> to hear the synced ~4.0 s startup song and pulse-oximeter beeps.
       </div>
     </div>
 
   </div>
 
   <script>
-    // ========================================================
-    // SWASTHYASETU AI OLED DISPLAY & HARDWARE SIMULATOR (JS)
-    // ========================================================
-
+    // =========================================================================
+    // SSAI-SENSE-01 FIRMWARE PARITY SIMULATOR (matches SSAI_SENSE_final.ino)
+    // =========================================================================
+    const W = 128, H = 64;
     const canvas = document.getElementById('oled');
     const ctx = canvas.getContext('2d');
-    const hwLed = document.getElementById('hwLed');
+    const imgData = ctx.createImageData(W, H);
+    const fb = new Uint8Array(W * H); // 1-bit pixel buffer
 
-    // Display constants
-    const W = 128, H = 64;
+    // Official Adafruit GFX glcdfont.c (ASCII 0x20..0x7E, 95 chars * 5 bytes)
+    const GLCD_FONT = new Uint8Array([
+      0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x5F,0x00,0x00,0x00,0x07,0x00,0x07,0x00,0x14,0x7F,0x14,0x7F,0x14,
+      0x24,0x2A,0x7F,0x2A,0x12,0x23,0x13,0x08,0x64,0x62,0x36,0x49,0x56,0x20,0x50,0x00,0x08,0x07,0x03,0x00,
+      0x00,0x1C,0x22,0x41,0x00,0x00,0x41,0x22,0x1C,0x00,0x2A,0x1C,0x7F,0x1C,0x2A,0x08,0x08,0x3E,0x08,0x08,
+      0x00,0x80,0x70,0x30,0x00,0x08,0x08,0x08,0x08,0x08,0x00,0x00,0x60,0x60,0x00,0x20,0x10,0x08,0x04,0x02,
+      0x3E,0x51,0x49,0x45,0x3E,0x00,0x42,0x7F,0x40,0x00,0x72,0x49,0x49,0x49,0x46,0x21,0x41,0x49,0x4D,0x33,
+      0x18,0x14,0x12,0x7F,0x10,0x27,0x45,0x45,0x45,0x39,0x3C,0x4A,0x49,0x49,0x31,0x41,0x21,0x11,0x09,0x07,
+      0x36,0x49,0x49,0x49,0x36,0x46,0x49,0x49,0x29,0x1E,0x00,0x00,0x14,0x00,0x00,0x00,0x40,0x34,0x00,0x00,
+      0x00,0x08,0x14,0x22,0x41,0x14,0x14,0x14,0x14,0x14,0x00,0x41,0x22,0x14,0x08,0x02,0x01,0x59,0x09,0x06,
+      0x3E,0x41,0x5D,0x59,0x4E,0x7C,0x12,0x11,0x12,0x7C,0x7F,0x49,0x49,0x49,0x36,0x3E,0x41,0x41,0x41,0x22,
+      0x7F,0x41,0x41,0x41,0x3E,0x7F,0x49,0x49,0x49,0x41,0x7F,0x09,0x09,0x09,0x01,0x3E,0x41,0x41,0x51,0x73,
+      0x7F,0x08,0x08,0x08,0x7F,0x00,0x41,0x7F,0x41,0x00,0x20,0x40,0x41,0x3F,0x01,0x7F,0x08,0x14,0x22,0x41,
+      0x7F,0x40,0x40,0x40,0x40,0x7F,0x02,0x1C,0x02,0x7F,0x7F,0x04,0x08,0x10,0x7F,0x3E,0x41,0x41,0x41,0x3E,
+      0x7F,0x09,0x09,0x09,0x06,0x3E,0x41,0x51,0x21,0x5E,0x7F,0x09,0x19,0x29,0x46,0x26,0x49,0x49,0x49,0x32,
+      0x03,0x01,0x7F,0x01,0x03,0x3F,0x40,0x40,0x40,0x3F,0x1F,0x20,0x40,0x20,0x1F,0x3F,0x40,0x38,0x40,0x3F,
+      0x63,0x14,0x08,0x14,0x63,0x03,0x04,0x78,0x04,0x03,0x61,0x59,0x49,0x4D,0x43,0x00,0x7F,0x41,0x41,0x41,
+      0x02,0x04,0x08,0x10,0x20,0x00,0x41,0x41,0x41,0x7F,0x04,0x02,0x01,0x02,0x04,0x40,0x40,0x40,0x40,0x40,
+      0x00,0x03,0x07,0x08,0x00,0x20,0x54,0x54,0x78,0x40,0x7F,0x28,0x44,0x44,0x38,0x38,0x44,0x44,0x44,0x28,
+      0x38,0x44,0x44,0x28,0x7F,0x38,0x54,0x54,0x54,0x18,0x00,0x08,0x7E,0x09,0x02,0x18,0xA4,0xA4,0x9C,0x78,
+      0x7F,0x08,0x04,0x04,0x78,0x00,0x44,0x7D,0x40,0x00,0x20,0x40,0x40,0x3D,0x00,0x7F,0x10,0x28,0x44,0x00,
+      0x00,0x41,0x7F,0x40,0x00,0x7C,0x04,0x78,0x04,0x78,0x7C,0x08,0x04,0x04,0x78,0x38,0x44,0x44,0x44,0x38,
+      0xFC,0x18,0x24,0x24,0x18,0x18,0x24,0x24,0x18,0xFC,0x7C,0x08,0x04,0x04,0x08,0x48,0x54,0x54,0x54,0x24,
+      0x04,0x04,0x3F,0x44,0x24,0x3C,0x40,0x40,0x20,0x7C,0x1C,0x20,0x40,0x20,0x1C,0x3C,0x40,0x30,0x40,0x3C,
+      0x44,0x28,0x10,0x28,0x44,0x4C,0x90,0x90,0x90,0x7C,0x44,0x64,0x54,0x4C,0x44,0x00,0x08,0x36,0x41,0x00,
+      0x00,0x00,0x77,0x00,0x00,0x00,0x41,0x36,0x08,0x00,0x02,0x01,0x02,0x04,0x02
+    ]);
 
-    // Firmware States
+    // -------------------------------------------------------------------------
+    // 1-BIT PIXEL FRAMEBUFFER + ADAFRUIT GFX PRIMITIVES
+    // -------------------------------------------------------------------------
+    let displayInverted = false;
+
+    function clearDisplay() {
+      fb.fill(0);
+    }
+
+    function drawPixel(x, y, color = 1) {
+      x = x | 0;
+      y = y | 0;
+      if (x < 0 || x >= W || y < 0 || y >= H) return;
+      fb[y * W + x] = color ? 1 : 0;
+    }
+
+    function drawFastHLine(x, y, w, color = 1) {
+      x = x | 0; y = y | 0; w = w | 0;
+      for (let i = 0; i < w; i++) drawPixel(x + i, y, color);
+    }
+
+    function drawFastVLine(x, y, h, color = 1) {
+      x = x | 0; y = y | 0; h = h | 0;
+      for (let i = 0; i < h; i++) drawPixel(x, y + i, color);
+    }
+
+    function fillRect(x, y, w, h, color = 1) {
+      x = x | 0; y = y | 0; w = w | 0; h = h | 0;
+      for (let row = 0; row < h; row++) {
+        for (let col = 0; col < w; col++) {
+          drawPixel(x + col, y + row, color);
+        }
+      }
+    }
+
+    function drawRect(x, y, w, h, color = 1) {
+      drawFastHLine(x, y, w, color);
+      drawFastHLine(x, y + h - 1, w, color);
+      drawFastVLine(x, y, h, color);
+      drawFastVLine(x + w - 1, y, h, color);
+    }
+
+    function drawLine(x0, y0, x1, y1, color = 1) {
+      x0 = Math.round(x0); y0 = Math.round(y0);
+      x1 = Math.round(x1); y1 = Math.round(y1);
+      const dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+      const dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+      let err = dx + dy;
+      while (true) {
+        drawPixel(x0, y0, color);
+        if (x0 === x1 && y0 === y1) break;
+        const e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+      }
+    }
+
+    function drawCircle(x0, y0, r, color = 1) {
+      x0 = Math.round(x0); y0 = Math.round(y0); r = Math.round(r);
+      if (r <= 0) { drawPixel(x0, y0, color); return; }
+      let f = 1 - r, ddF_x = 1, ddF_y = -2 * r, x = 0, y = r;
+      drawPixel(x0, y0 + r, color); drawPixel(x0, y0 - r, color);
+      drawPixel(x0 + r, y0, color); drawPixel(x0 - r, y0, color);
+      while (x < y) {
+        if (f >= 0) { y--; ddF_y += 2; f += ddF_y; }
+        x++; ddF_x += 2; f += ddF_x;
+        drawPixel(x0 + x, y0 + y, color); drawPixel(x0 - x, y0 + y, color);
+        drawPixel(x0 + x, y0 - y, color); drawPixel(x0 - x, y0 - y, color);
+        drawPixel(x0 + y, y0 + x, color); drawPixel(x0 - y, y0 + x, color);
+        drawPixel(x0 + y, y0 - x, color); drawPixel(x0 - y, y0 - x, color);
+      }
+    }
+
+    function fillCircle(x0, y0, r, color = 1) {
+      x0 = Math.round(x0); y0 = Math.round(y0); r = Math.round(r);
+      drawFastVLine(x0, y0 - r, 2 * r + 1, color);
+      let f = 1 - r, ddF_x = 1, ddF_y = -2 * r, x = 0, y = r;
+      while (x < y) {
+        if (f >= 0) { y--; ddF_y += 2; f += ddF_y; }
+        x++; ddF_x += 2; f += ddF_x;
+        drawFastVLine(x0 + x, y0 - y, 2 * y + 1, color);
+        drawFastVLine(x0 - x, y0 - y, 2 * y + 1, color);
+        drawFastVLine(x0 + y, y0 - x, 2 * x + 1, color);
+        drawFastVLine(x0 - y, y0 - x, 2 * x + 1, color);
+      }
+    }
+
+    function drawBitmap(x, y, bitmap, w, h, color = 1) {
+      const byteWidth = Math.floor((w + 7) / 8);
+      for (let j = 0; j < h; j++) {
+        for (let i = 0; i < w; i++) {
+          const b = bitmap[j * byteWidth + (i >> 3)];
+          if (b & (0x80 >> (i & 7))) drawPixel(x + i, y + j, color);
+        }
+      }
+    }
+
+    function getTextBounds(str, size = 1) {
+      if (!str || str.length === 0) return { w: 0, h: 8 * size };
+      return { w: str.length * 6 * size - size, h: 7 * size };
+    }
+
+    function printText(str, x, y, size = 1, color = 1) {
+      let cx = Math.round(x);
+      const cy = Math.round(y);
+      for (let idx = 0; idx < str.length; idx++) {
+        let code = str.charCodeAt(idx);
+        if (code < 0x20 || code > 0x7E) code = 0x20;
+        const offset = (code - 0x20) * 5;
+        for (let col = 0; col < 5; col++) {
+          const line = GLCD_FONT[offset + col];
+          for (let row = 0; row < 8; row++) {
+            if (line & (1 << row)) {
+              if (size === 1) {
+                drawPixel(cx + col, cy + row, color);
+              } else {
+                fillRect(cx + col * size, cy + row * size, size, size, color);
+              }
+            }
+          }
+        }
+        cx += 6 * size;
+        if (cx >= W) break; // matches setTextWrap(false)
+      }
+    }
+
+    function flushDisplay() {
+      const data = imgData.data;
+      const inv = displayInverted ? 1 : 0;
+      for (let i = 0; i < W * H; i++) {
+        const on = fb[i] ^ inv;
+        const p = i * 4;
+        if (on) {
+          data[p] = 217; data[p + 1] = 247; data[p + 2] = 255; data[p + 3] = 255;
+        } else {
+          data[p] = 3; data[p + 1] = 8; data[p + 2] = 13; data[p + 3] = 255;
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+    }
+
+    // -------------------------------------------------------------------------
+    // FIRMWARE CONSTANTS, STATE & SHARED DSP LOGIC
+    // -------------------------------------------------------------------------
     const PAGE_HOME = 0, PAGE_SPO2 = 1, PAGE_ECG = 2, PAGE_TEMP = 3, PAGE_SYS = 4;
+    const PAGE_COUNT = 5;
     const SYS_IDLE = 0, MEASURE_SPO2 = 1, MEASURE_ECG = 2, MEASURE_TEMP = 3, MEASURE_DUAL = 4;
-
-    let currentPage = PAGE_HOME;
-    let sysState = SYS_IDLE;
-    let measurementStartTime = 0;
-    let measurementDuration = 0;
-    let measurementStartAnimTime = 0;
-    let justCompletedPage = -1;
-    let completeAnimTime = 0;
-
-    let toastText = "";
-    let toastUntil = 0;
-    let soundMuted = false;
-
-    let lastDeviceConnectedSeen = false;
-    let bleStateChangeValid = false;
-    let bleStateChangeAnimTime = 0;
-    let bleStateChangeWasConnect = false;
-
+    const STATE_NAMES = ['IDLE', 'SPO2', 'ECG', 'TEMP', 'DUAL'];
     const ANIM_STING_MS = 400;
     const ANIM_COMPLETE_MS = 600;
     const ANIM_BLE_MS = 500;
     const LOW_BATTERY_PCT = 15;
 
-    // Simulation Live State
-    let batteryPercent = 88;
-    let heartRate = 74;
-    let spo2 = 98;
-    let bodyTemp = 36.8;
+    const bmp_heart_16 = [
+      0x00,0x00,0x1c,0x38,0x3e,0x7c,0x7f,0xfe,0x7f,0xfe,0x7f,0xfe,0x7f,0xfe,0x3f,0xfc,
+      0x1f,0xf8,0x0f,0xf0,0x07,0xe0,0x03,0xc0,0x01,0x80,0x00,0x00,0x00,0x00,0x00,0x00
+    ];
+
+    // State
+    let currentPage = PAGE_HOME;
+    let sysState = SYS_IDLE;
+    let measurementStartTime = 0;
+    let measurementDuration = 0;
+    let measurementStartAnimTime = -9999;
+    let measurementCompleteAnimTime = -9999;
+    let measurementCompletePage = PAGE_HOME;
+    let bleStateChangeAnimTime = -9999;
+    let bleStateChangeWasConnect = false;
+    let toastText = "";
+    let toastUntil = 0;
+    let animBurstUntil = 0;
+    let forceDisplayRedraw = true;
+    let lastDisplayFlush = 0;
+    let lastTelemetryTx = 0;
+
+    let soundMuted = false;
+    let buzzerVolume = 0.6;
+    let audioUnlocked = false;
+
+    // Hardware & simulated sensor inputs
+    let mlxFound = true;
+    let maxFound = true;
+    let bmeFound = false;
+    let mpuFound = false;
     let fingerPresent = true;
     let leadOff = false;
     let deviceConnected = false;
+    let lowPerfusion = false;
+    let fastPpgDemo = false;
+    let realI2cCadence = false;
+    let ecgProfile = 'nsr';
 
+    let batteryPercent = 88;
+    let targetHr = 74;
+    let targetSpo2 = 98;
+    let bodyTemp = 36.8;
+
+    // Live derived DSP metrics
+    let currentHr = 0;
+    let ecgHr = 0;
+    let spo2Hr = 0;
+    let currentSpo2 = 0;
+    let lastRrMs = 0;
+    let currentEcgSqi = 0;
+    let currentPpgSqi = 0;
+    let dualConcordance = 4; // 0=OK, 3=DIV, 4=INSUFFICIENT
     let showHeartIcon = false;
-    let lastBeatTime = 0;
+    let heartIconUntil = 0;
     let bleFrames = 0;
-    let ppgSamples = 100;
-    let ppgAlgoCount = 5;
-    let spo2Locked = true;
 
-    // Boot Intro Animation State
+    // PPG state machine matching SSAI_SENSE_final.ino
+    let ppgSamples = 0;       // 0..100 (4 s @ 25 sps)
+    let ppgAlgoCount = 0;     // warm-up up to 3 windows
+    let spo2Locked = false;
+    let lastPpgTick = 0;
+    let lastPpgWindow = 0;
+    let stableRun = 0;
+
+    // ECG 250 Hz -> 62.5 Hz peak-preserving 128-sample ring buffer
+    const ecgHistory = new Int16Array(128);
+    let ecgHead = 0;
+    let ecgDecimator = 0;
+    let ecgPeakAccum = 0;
+    let simSampleAccMs = 0;
+    let simTotalSec = 0;
+    let beatPhaseSec = 0;
+    let currentBeatPeriodSec = 60 / 74;
+    let beatCounter = 0;
+    let lastEcgRPeakMs = 0;
+
+    // Firmware Step-1 auxiliary + DSP parity state
+    let chargerConnected = false;
+    let fallLatchedUntil = 0;
+    let baroDeltaHpa = 0.0;
+    let envTempC = 28.4;
+    let envPressureHpa = 1013.2;
+    let envHumidityPct = 58;
+    let lastStatusTx = 0;
+    let ecgSeq = 0;
+    const ecgPacketBuf = [];
+
+    // BroadcastChannel bridge to local ecg_dashboard.html workstation
+    const simBus = typeof BroadcastChannel !== 'undefined'
+      ? new BroadcastChannel('ssai-sense-sim')
+      : null;
+
+    // -------------------------------------------------------------------------
+    // EXACT dsp_pure.h ECG CONDITIONING + R-PEAK DETECTOR + SQI PORT
+    // -------------------------------------------------------------------------
+    function biquadLowpass(fs, fc, q) {
+      const w0 = 2 * Math.PI * fc / fs;
+      const cw = Math.cos(w0), sw = Math.sin(w0);
+      const alpha = sw / (2 * q);
+      const a0 = 1 + alpha;
+      return {
+        b0: ((1 - cw) / 2) / a0,
+        b1: (1 - cw) / a0,
+        b2: ((1 - cw) / 2) / a0,
+        a1: (-2 * cw) / a0,
+        a2: (1 - alpha) / a0,
+        z1: 0,
+        z2: 0
+      };
+    }
+
+    function biquadNotch(fs, f0, q) {
+      const w0 = 2 * Math.PI * f0 / fs;
+      const cw = Math.cos(w0), sw = Math.sin(w0);
+      const alpha = sw / (2 * q);
+      const a0 = 1 + alpha;
+      return {
+        b0: 1 / a0,
+        b1: (-2 * cw) / a0,
+        b2: 1 / a0,
+        a1: (-2 * cw) / a0,
+        a2: (1 - alpha) / a0,
+        z1: 0,
+        z2: 0
+      };
+    }
+
+    function biquadProcess(f, x) {
+      const y = f.b0 * x + f.z1;
+      f.z1 = f.b1 * x - f.a1 * y + f.z2;
+      f.z2 = f.b2 * x - f.a2 * y;
+      return y;
+    }
+
+    let ecgNotchFilter = biquadNotch(250, 50, 5.0);
+    let ecgLpFilter = biquadLowpass(250, 40, 0.7071);
+    let dspBn = 1500.0, dspFFast = 1500.0, dspFSlow = 1500.0;
+    let dspTheta = 120.0, dspLastX = 0.0, dspSlopeN1 = 0.0, dspSlopeN = 0.0;
+    let dspLastPeakMs = 0, dspLastPeakAmp = 0.0, dspSmoothedHr = 0.0;
+    let dspBaselineSeeded = false;
+
+    function resetEcgDsp() {
+      ecgNotchFilter = biquadNotch(250, 50, 5.0);
+      ecgLpFilter = biquadLowpass(250, 40, 0.7071);
+      dspBn = dspFFast = dspFSlow = 1500.0;
+      dspTheta = 120.0;
+      dspLastX = dspSlopeN1 = dspSlopeN = 0.0;
+      dspLastPeakMs = 0;
+      dspLastPeakAmp = 0.0;
+      dspSmoothedHr = 0.0;
+      dspBaselineSeeded = false;
+      ecgSeq = 0;
+      ecgPacketBuf.length = 0;
+      ecgHr = 0;
+      currentEcgSqi = 0;
+    }
+
+    function processEcgSampleThroughDsp(rawAdc, nowMs) {
+      const clean = biquadProcess(ecgLpFilter, biquadProcess(ecgNotchFilter, rawAdc));
+      if (!dspBaselineSeeded) {
+        if (clean > 500) {
+          dspBn = dspFFast = dspFSlow = clean;
+          dspBaselineSeeded = true;
+        }
+      } else if (Math.abs(clean - dspBn) > 150.0) {
+        dspBn = dspBn * 0.95 + clean * 0.05;
+      }
+      dspBn = 0.996 * dspBn + 0.004 * clean;
+      dspFFast = 0.85 * dspFFast + 0.15 * clean;
+      dspFSlow = 0.98 * dspFSlow + 0.02 * dspFFast;
+      const yn = (clean - dspBn) + 0.35 * (dspFFast - dspFSlow);
+
+      dspSlopeN1 = dspSlopeN;
+      dspSlopeN = yn - dspLastX;
+      if (yn > dspTheta && dspSlopeN1 > 0 && dspSlopeN < 0 && (nowMs - dspLastPeakMs > 360)) {
+        if ((nowMs - dspLastPeakMs < 480) && (yn < dspLastPeakAmp * 0.75)) {
+          dspLastX = yn;
+          return yn;
+        }
+        const rr = dspLastPeakMs === 0 ? 0 : Math.round(nowMs - dspLastPeakMs);
+        dspLastPeakMs = nowMs;
+        dspLastPeakAmp = yn;
+        showHeartIcon = true;
+        heartIconUntil = nowMs + 130;
+        if (rr >= 360 && rr <= 1800) {
+          lastRrMs = rr;
+          const instHr = 60000.0 / rr;
+          if (dspSmoothedHr < 30.0) dspSmoothedHr = instHr;
+          else {
+            let delta = instHr - dspSmoothedHr;
+            if (Math.abs(delta) > 15.0) delta = delta > 0 ? 15.0 : -15.0;
+            dspSmoothedHr += delta * 0.35;
+          }
+          ecgHr = Math.min(220, Math.round(dspSmoothedHr));
+          if (ecgHr < 35) ecgHr = 0;
+          currentHr = ecgHr;
+        }
+        dspTheta = Math.max(60.0, 0.85 * dspTheta + 0.15 * Math.abs(yn));
+      } else {
+        if (dspLastPeakMs > 0 && (nowMs - dspLastPeakMs > 3500)) {
+          dspSmoothedHr = 0.0;
+          ecgHr = 0;
+          if (sysState === MEASURE_ECG) currentHr = 0;
+        }
+        if (nowMs - dspLastPeakMs > 1500) {
+          dspTheta = Math.max(60.0, dspTheta * 0.98);
+        }
+      }
+      dspLastX = yn;
+
+      // Exact computeEcgSqi() from dsp_pure.h
+      if (leadOff) {
+        currentEcgSqi = 0;
+      } else {
+        const wander = Math.abs(dspFFast - dspFSlow);
+        const sW = wander <= 50 ? 35 : (wander < 250 ? Math.round(35 - (wander - 50) * (30 / 200)) : 5);
+        const sA = (dspLastPeakAmp >= 200 && dspLastPeakAmp <= 3500) ? 35 : (dspLastPeakAmp > 80 ? 20 : 5);
+        const sR = (lastRrMs >= 500 && lastRrMs <= 1200) ? 30 : ((lastRrMs >= 360 && lastRrMs <= 1800) ? 18 : 5);
+        currentEcgSqi = Math.max(0, Math.min(100, sW + sA + sR));
+      }
+      return yn;
+    }
+
+    // Boot state
     let isBooting = true;
     let bootStartTime = performance.now();
+    let bootSongTriggered = false;
 
-    // 16x16 Heart Bitmap
-    const bmp_heart_16 = [
-      0x00, 0x00, 0x1c, 0x38, 0x3e, 0x7c, 0x7f, 0xfe, 0x7f, 0xfe, 0x7f,
-      0xfe, 0x7f, 0xfe, 0x3f, 0xfc, 0x1f, 0xf8, 0x0f, 0xf0, 0x07, 0xe0,
-      0x03, 0xc0, 0x01, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-    ];
+    // Status LED
+    let ledButtonFlashUntil = 0;
+    let ledBleBlinkStartTime = 0;
+    let ledBleBlinkPulsesLeft = 0;
 
-    // ECG Ring Buffer (128 samples)
-    const ecgHistory = new Int8Array(128);
-    let ecgHead = 0;
-    let ecgPhase = 0;
-
-    // ========================================================
-    // PIEZO BUZZER WEB AUDIO ENGINE
-    // ========================================================
-    let audioCtx = null;
-    let buzzerVolume = 0.6;
-
-    function getAudioContext() {
-      if (!audioCtx) {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    // Serial console buffer
+    const serialLines = [];
+    function serialLog(line) {
+      const ts = (performance.now() / 1000).toFixed(2).padStart(6, ' ');
+      serialLines.push(`[${ts}s] ${line}`);
+      if (serialLines.length > 40) serialLines.shift();
+      const el = document.getElementById('serialLog');
+      if (el) {
+        el.innerHTML = serialLines.map(l => l.replace(/</g, '&lt;')).join('<br>');
+        el.scrollTop = el.scrollHeight;
       }
-      if (audioCtx.state === 'suspended') {
-        audioCtx.resume();
-      }
-      return audioCtx;
     }
 
-    // Melodies accurately matching the ESP32 firmware ToneMelody tables
+    function voltageFromBatteryPercent(pct) {
+      const volts = [3.20, 3.45, 3.60, 3.70, 3.75, 3.80, 3.85, 3.90, 3.95, 4.00, 4.10, 4.20];
+      const p =     [0,    5,    10,   20,   30,   40,   50,   60,   70,   80,   90,   100];
+      if (pct <= 0) return volts[0];
+      if (pct >= 100) return volts[volts.length - 1];
+      for (let i = 1; i < p.length; i++) {
+        if (pct <= p[i]) {
+          const t = (pct - p[i - 1]) / (p[i] - p[i - 1]);
+          return volts[i - 1] + t * (volts[i] - volts[i - 1]);
+        }
+      }
+      return 4.20;
+    }
+
+    // -------------------------------------------------------------------------
+    // PRIORITY-AWARE WEB AUDIO ENGINE (MATCHES SSAI_SENSE_final.ino MELODIES)
+    // -------------------------------------------------------------------------
     const MELODIES = {
-      // Calm, lyrical C-major startup melody (~4.2 s) matching M_STARTUP_SONG in SSAI_SENSE_final.ino
-      STARTUP_SONG: [
-        [1047, 190], [0, 40],   // C6
-        [1319, 190], [0, 40],   // E6
-        [1568, 220], [0, 45],   // G6
-        [2093, 380], [0, 140],  // C7
-        [1760, 190], [0, 40],   // A6
-        [1568, 190], [0, 40],   // G6
-        [1319, 210], [0, 45],   // E6
-        [1568, 380], [0, 160],  // G6
-        [1397, 180], [0, 35],   // F6
-        [1319, 180], [0, 35],   // E6
-        [1175, 200], [0, 40],   // D6
-        [1568, 220], [0, 45],   // G6
-        [2093, 560]             // C7 sustain resolve
-      ],
-      POWER_ON: [[1319, 70], [0, 90], [1568, 70], [0, 90], [2093, 90]],
-      READY: [[1568, 70], [0, 15], [2093, 70], [0, 15], [2637, 70], [0, 15], [3136, 220]],
-      TICK: [[2093, 22]],
-      LOGO: [[2093, 40], [0, 10], [2637, 90]],
-      CLICK: [[2400, 18]],
-      BACK: [[1800, 18]],
-      HOME: [[2093, 28], [0, 12], [1568, 45]],
-      START: [[1568, 55], [0, 10], [2093, 55], [0, 10], [2637, 110]],
-      STOP: [[2093, 65], [0, 10], [1568, 65], [0, 10], [1175, 140]],
-      COMPLETE: [[1568, 80], [0, 15], [2093, 80], [0, 15], [2637, 80], [0, 15], [3136, 280]],
-      FINGER_ON: [[2093, 35], [0, 20], [2637, 45]],
-      FINGER_OFF: [[2637, 35], [0, 20], [1760, 60]],
-      LOCKED: [[2349, 50], [0, 15], [3136, 150]],
-      LEAD_OFF: [[1760, 90], [0, 70], [1760, 90], [0, 70], [1760, 90]],
-      LEAD_OK: [[2349, 40]],
-      BLE_ON: [[1760, 40], [0, 25], [2349, 70]],
-      BLE_OFF: [[2349, 40], [0, 25], [1319, 90]],
-      LOW_BATT: [[1760, 100], [0, 60], [1319, 100], [0, 60], [988, 220]],
-      DENIED: [[1100, 60], [0, 35], [1100, 60]],
-      MUTE: [[2093, 40], [0, 10], [1319, 90]],
-      UNMUTE: [[1319, 40], [0, 10], [2093, 90]]
+      STARTUP_SONG: { prio: 5, notes: [
+        [1047, 190], [0, 40], [1319, 190], [0, 40], [1568, 220], [0, 45], [2093, 380], [0, 140],
+        [1760, 190], [0, 40], [1568, 190], [0, 40], [1319, 210], [0, 45], [1568, 380], [0, 160],
+        [1397, 180], [0, 35], [1319, 180], [0, 35], [1175, 200], [0, 40], [1568, 220], [0, 45], [2093, 560]
+      ]},
+      READY:      { prio: 5, notes: [[1568, 70], [0, 15], [2093, 70], [0, 15], [2637, 70], [0, 15], [3136, 220]] },
+      CLICK:      { prio: 2, notes: [[2400, 18]] },
+      BACK:       { prio: 2, notes: [[1800, 18]] },
+      HOME:       { prio: 2, notes: [[2093, 28], [0, 12], [1568, 45]] },
+      START:      { prio: 4, notes: [[1568, 55], [0, 10], [2093, 55], [0, 10], [2637, 110]] },
+      STOP:       { prio: 4, notes: [[2093, 65], [0, 10], [1568, 65], [0, 10], [1175, 140]] },
+      COMPLETE:   { prio: 4, notes: [[1568, 80], [0, 15], [2093, 80], [0, 15], [2637, 80], [0, 15], [3136, 280]] },
+      FINGER_ON:  { prio: 3, notes: [[2093, 35], [0, 20], [2637, 45]] },
+      FINGER_OFF: { prio: 3, notes: [[2637, 35], [0, 20], [1760, 60]] },
+      LOCKED:     { prio: 3, notes: [[2349, 50], [0, 15], [3136, 150]] },
+      LEAD_OFF:   { prio: 3, notes: [[1760, 90], [0, 70], [1760, 90], [0, 70], [1760, 90]] },
+      LEAD_OK:    { prio: 3, notes: [[2349, 40]] },
+      BLE_ON:     { prio: 3, notes: [[1760, 40], [0, 25], [2349, 70]] },
+      BLE_OFF:    { prio: 3, notes: [[2349, 40], [0, 25], [1319, 90]] },
+      LOW_BATT:   { prio: 3, notes: [[1760, 100], [0, 60], [1319, 100], [0, 60], [988, 220]] },
+      DENIED:     { prio: 3, notes: [[1100, 60], [0, 35], [1100, 60]] },
+      MUTE:       { prio: 4, notes: [[2093, 40], [0, 10], [1319, 90]] },
+      UNMUTE:     { prio: 4, notes: [[1319, 40], [0, 10], [2093, 90]] }
     };
 
+    let audioCtx = null;
     let activeOscs = [];
+    let currentPrio = 0;
+    let currentAudioEnd = 0;
+    let buzzerRingUntil = 0;
 
-    function sndStop() {
-      while (activeOscs.length > 0) {
-        const osc = activeOscs.pop();
-        try {
-          osc.stop();
-          osc.disconnect();
-        } catch (e) {}
+    function unlockAudio() {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        audioUnlocked = true;
+        const btn = document.getElementById('btnAudioEnable');
+        if (btn) {
+          btn.textContent = '🔊 Buzzer Audio Unlocked';
+          btn.classList.add('active');
+        }
+        return audioCtx;
+      } catch (_) {
+        return null;
       }
     }
 
-    function sndPlay(melodyName) {
-      if (soundMuted && melodyName !== 'MUTE') return;
-      const notes = MELODIES[melodyName];
-      if (!notes) return;
-
-      sndStop();
-      try {
-        const actx = getAudioContext();
-        let curTime = actx.currentTime + 0.01;
-
-        notes.forEach(([freq, duration]) => {
-          if (freq > 0) {
-            const osc = actx.createOscillator();
-            const gain = actx.createGain();
-            osc.type = 'square'; // piezo transducer sound
-            osc.frequency.setValueAtTime(freq, curTime);
-
-            gain.gain.setValueAtTime(Math.max(0.001, buzzerVolume * 0.15), curTime);
-            gain.gain.exponentialRampToValueAtTime(0.001, curTime + duration / 1000);
-
-            osc.connect(gain);
-            gain.connect(actx.destination);
-
-            osc.start(curTime);
-            osc.stop(curTime + duration / 1000);
-            activeOscs.push(osc);
-            osc.onended = () => {
-              const idx = activeOscs.indexOf(osc);
-              if (idx >= 0) activeOscs.splice(idx, 1);
-            };
-          }
-          curTime += duration / 1000;
-        });
-      } catch (e) {
-        // audio context blocked by browser until first interaction
+    function sndStop() {
+      for (const item of activeOscs) {
+        try {
+          item.gain.cancelScheduledValues(0);
+          item.gain.setValueAtTime(0, audioCtx ? audioCtx.currentTime : 0);
+          item.osc.stop();
+          item.osc.disconnect();
+        } catch (_) {}
       }
+      activeOscs = [];
+      currentPrio = 0;
+      currentAudioEnd = 0;
+      buzzerRingUntil = 0;
+    }
+
+    function scheduleNotes(notes, prio) {
+      const actx = unlockAudio();
+      if (!actx || actx.state !== 'running') return;
+      const nowPerf = performance.now();
+      if (nowPerf < currentAudioEnd && prio < currentPrio) return;
+      sndStop();
+      currentPrio = prio;
+
+      let t = actx.currentTime + 0.005;
+      let totalMs = 0;
+      const vol = Math.max(0.0001, buzzerVolume * 0.14);
+
+      for (const [freq, durMs] of notes) {
+        const durSec = durMs / 1000;
+        if (freq > 0 && buzzerVolume > 0) {
+          const osc = actx.createOscillator();
+          const gain = actx.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(vol, t);
+          gain.gain.setValueAtTime(vol, t + Math.max(0, durSec - 0.008));
+          gain.gain.exponentialRampToValueAtTime(0.0001, t + durSec);
+          osc.connect(gain);
+          gain.connect(actx.destination);
+          osc.start(t);
+          osc.stop(t + durSec);
+          activeOscs.push({ osc, gain });
+        }
+        t += durSec;
+        totalMs += durMs;
+      }
+      currentAudioEnd = nowPerf + totalMs;
+      buzzerRingUntil = nowPerf + totalMs;
+    }
+
+    function sndPlay(name) {
+      if (soundMuted && name !== 'MUTE') return;
+      const mel = MELODIES[name];
+      if (!mel) return;
+      scheduleNotes(mel.notes, mel.prio);
     }
 
     function sndPlayBeat(freq) {
       if (soundMuted) return;
-      try {
-        const actx = getAudioContext();
-        const curTime = actx.currentTime;
-        const osc = actx.createOscillator();
-        const gain = actx.createGain();
-        osc.type = 'square';
-        osc.frequency.setValueAtTime(freq, curTime);
-        gain.gain.setValueAtTime(Math.max(0.001, buzzerVolume * 0.12), curTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, curTime + 0.02);
-        osc.connect(gain);
-        gain.connect(actx.destination);
-        osc.start(curTime);
-        osc.stop(curTime + 0.02);
-      } catch (e) {}
+      scheduleNotes([[freq || 2200, 18]], 1);
     }
 
-    // ========================================================
-    // STATUS LED (GPIO2) ENGINE — matches firmware updateStatusLed()
-    // ========================================================
-    let ledFlashUntil = 0;
-    let ledBleBlinkStartTime = 0;
-    let ledBleBlinkPulsesLeft = 0;
-    const LED_BLE_BLINK_ON_MS = 120;
-    const LED_BLE_BLINK_OFF_MS = 120;
-
-    function triggerLedFlash(durationMs) {
-      ledFlashUntil = performance.now() + durationMs;
-    }
-
-    function triggerBleBlink(connected, now) {
-      ledBleBlinkStartTime = now;
-      ledBleBlinkPulsesLeft = connected ? 2 : 4;
-    }
-
-    function updateHardwareLed(now) {
-      let isLit = false;
-      if (sysState === MEASURE_SPO2 || sysState === MEASURE_ECG || sysState === MEASURE_DUAL) {
-        isLit = showHeartIcon;
-      } else if (now < ledFlashUntil) {
-        isLit = true;
-      } else if (ledBleBlinkPulsesLeft > 0) {
-        const elapsed = now - ledBleBlinkStartTime;
-        const cycleMs = LED_BLE_BLINK_ON_MS + LED_BLE_BLINK_OFF_MS;
-        if (elapsed >= ledBleBlinkPulsesLeft * cycleMs) {
-          ledBleBlinkPulsesLeft = 0;
-          isLit = false;
-        } else {
-          isLit = (elapsed % cycleMs) < LED_BLE_BLINK_ON_MS;
-        }
-      } else {
-        // Idle heartbeat beacon: 25ms pulse every 2.5s
-        const idlePhase = now % 2500;
-        isLit = (idlePhase < 25);
-      }
-      hwLed.classList.toggle('lit', isLit);
-    }
-
-    // ========================================================
-    // MONOCHROME 5x7 FONT & GRAPHICS ENGINE
-    // ========================================================
+    // -------------------------------------------------------------------------
+    // UI HELPERS (EXACT 3-ZONE GRID PARITY WITH SSAI_SENSE_final.ino)
+    // -------------------------------------------------------------------------
     function easeOutCubic(t) {
-      return 1 - Math.pow(1 - t, 3);
+      const f = t - 1;
+      return f * f * f + 1;
     }
 
     function breathe01(ms, periodMs) {
-      return (Math.sin(2.0 * Math.PI * (ms % periodMs) / periodMs) + 1.0) * 0.5;
+      return (Math.sin(2 * Math.PI * (ms % periodMs) / periodMs) + 1) * 0.5;
     }
 
-    function drawPixel(x, y, color = 1) {
-      if (x < 0 || x >= W || y < 0 || y >= H) return;
-      ctx.fillStyle = color ? '#d9f7ff' : '#03080d';
-      ctx.fillRect(x, y, 1, 1);
+    function uiKick(now) {
+      animBurstUntil = Math.max(animBurstUntil, now + 180);
     }
 
-    function clearScreen() {
-      ctx.fillStyle = '#03080d';
-      ctx.fillRect(0, 0, W, H);
+    function showToast(msg, durMs, now) {
+      toastText = msg.slice(0, 21);
+      toastUntil = now + durMs;
+      forceDisplayRedraw = true;
+      uiKick(now);
     }
 
-    function drawRect(x, y, w, h, color = 1) {
-      ctx.strokeStyle = color ? '#d9f7ff' : '#03080d';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    function changePage(dir, now) {
+      currentPage = ((currentPage + dir + PAGE_COUNT) % PAGE_COUNT);
+      toastUntil = 0;
+      toastText = "";
+      forceDisplayRedraw = true;
+      uiKick(now);
     }
 
-    function fillRect(x, y, w, h, color = 1) {
-      ctx.fillStyle = color ? '#d9f7ff' : '#03080d';
-      ctx.fillRect(x, y, w, h);
-    }
-
-    function drawCircle(x, y, r, color = 1) {
-      ctx.strokeStyle = color ? '#d9f7ff' : '#03080d';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, 2 * Math.PI);
-      ctx.stroke();
-    }
-
-    function fillCircle(x, y, r, color = 1) {
-      ctx.fillStyle = color ? '#d9f7ff' : '#03080d';
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, 2 * Math.PI);
-      ctx.fill();
-    }
-
-    function drawLine(x1, y1, x2, y2, color = 1) {
-      ctx.strokeStyle = color ? '#d9f7ff' : '#03080d';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x1 + 0.5, y1 + 0.5);
-      ctx.lineTo(x2 + 0.5, y2 + 0.5);
-      ctx.stroke();
-    }
-
-    function drawBitmap(x, y, bitmap, w, h) {
-      for (let j = 0; j < h; j++) {
-        for (let i = 0; i < w; i++) {
-          const byteIdx = j * 2 + Math.floor(i / 8);
-          const bitIdx = 7 - (i % 8);
-          if ((bitmap[byteIdx] >> bitIdx) & 1) {
-            drawPixel(x + i, y + j, 1);
-          }
-        }
-      }
-    }
-
-    function printText(str, x, y, size = 1) {
-      ctx.font = `${size * 8}px monospace`;
-      ctx.fillStyle = '#d9f7ff';
-      ctx.textBaseline = 'top';
-      ctx.fillText(str, x, y);
-    }
-
-    function measureTextWidth(str, size = 1) {
-      ctx.font = `${size * 8}px monospace`;
-      return Math.ceil(ctx.measureText(str).width);
+    function goHome(now) {
+      currentPage = PAGE_HOME;
+      toastUntil = 0;
+      toastText = "";
+      forceDisplayRedraw = true;
+      uiKick(now);
     }
 
     function drawBootCheck(x, y) {
@@ -876,21 +1732,8 @@
       drawLine(x + 2, y + 5, x + 6, y - 1, 1);
     }
 
-    function drawProgressBar(y, elapsed, total) {
-      drawRect(14, y, 100, 6, 1);
-      if (total === 0) {
-        const scanPos = Math.floor((elapsed / 25) % 88);
-        fillRect(16 + scanPos, y + 1, 10, 4, 1);
-        return;
-      }
-      let fill = Math.floor((elapsed * 96) / total);
-      fill = Math.max(0, Math.min(96, fill));
-      fillRect(16, y + 1, fill, 4, 1);
-    }
-
     function drawStartSting(ms, label) {
-      let t = (ms - measurementStartAnimTime) / ANIM_STING_MS;
-      if (t > 1.0) t = 1.0;
+      const t = Math.min(1, Math.max(0, (ms - measurementStartAnimTime) / ANIM_STING_MS));
       const r = 4 + Math.floor(easeOutCubic(t) * 14);
       drawCircle(64, 32, r, 1);
       if (r > 4) drawCircle(64, 32, r - 4, 1);
@@ -898,24 +1741,22 @@
       if (innerR > 1 && innerR < r - 5) fillCircle(64, 32, innerR, 1);
       if (r > 8) {
         const sparkR = r + 2;
-        drawPixel(64 + sparkR, 32, 1);
-        drawPixel(64 - sparkR, 32, 1);
-        drawPixel(64, 32 + sparkR, 1);
-        drawPixel(64, 32 - sparkR, 1);
+        drawPixel(64 + sparkR, 32, 1); drawPixel(64 - sparkR, 32, 1);
+        drawPixel(64, 32 + sparkR, 1); drawPixel(64, 32 - sparkR, 1);
       }
-      const bw = measureTextWidth(label, 1);
+      const { w: bw } = getTextBounds(label, 1);
       fillRect(64 - Math.floor(bw / 2) - 2, 28, bw + 4, 10, 0);
       printText(label, 64 - Math.floor(bw / 2), 29, 1);
     }
 
     function justCompleted(page, ms) {
-      return justCompletedPage === page && (ms - completeAnimTime) < ANIM_COMPLETE_MS;
+      return measurementCompletePage === page &&
+             (ms - measurementCompleteAnimTime) < ANIM_COMPLETE_MS;
     }
 
     function drawCompleteCelebration(ms) {
-      let t = (ms - completeAnimTime) / ANIM_COMPLETE_MS;
-      if (t > 1.0) t = 1.0;
-      const pop = Math.max(0.35, 1.0 - Math.abs(t - 0.3) * 1.6);
+      const t = Math.min(1, Math.max(0, (ms - measurementCompleteAnimTime) / ANIM_COMPLETE_MS));
+      const pop = Math.max(0.35, 1 - Math.abs(t - 0.3) * 1.6);
       const r = Math.floor(10 * pop);
       drawCircle(64, 24, r, 1);
       drawBootCheck(60, 21);
@@ -929,7 +1770,7 @@
       drawLine(61, 26 - r - 4, 61, 26 - r + 1, 1);
       drawLine(67, 26 - r - 4, 67, 26 - r + 1, 1);
       const msg = "REATTACH ELECTRODE";
-      const bw = measureTextWidth(msg, 1);
+      const { w: bw } = getTextBounds(msg, 1);
       printText(msg, 64 - Math.floor(bw / 2), 43, 1);
     }
 
@@ -942,71 +1783,68 @@
     }
 
     function drawBleStateChangeOverlay(ms) {
-      if (!bleStateChangeValid || ms - bleStateChangeAnimTime >= ANIM_BLE_MS) return;
+      if (ms - bleStateChangeAnimTime >= ANIM_BLE_MS) return;
       const msg = bleStateChangeWasConnect ? "BLE LINKED" : "BLE LOST";
       fillRect(0, 54, 128, 10, 0);
-      const bw = measureTextWidth(msg, 1);
+      const { w: bw } = getTextBounds(msg, 1);
       const x = 64 - Math.floor(bw / 2);
       drawRect(x - 4, 54, bw + 8, 10, 1);
       printText(msg, x, 55, 1);
     }
 
-    function drawPageDots() {
-      if (sysState !== SYS_IDLE) return;
-      for (let i = 0; i < 5; i++) {
-        const x = 40 + i * 12;
-        if (i === currentPage) {
-          fillRect(x - 3, 58, 7, 3, 1);
-        } else {
-          fillRect(x - 1, 59, 3, 2, 1);
-        }
-      }
-    }
-
-    function showToast(text, durationMs) {
-      toastText = text;
-      toastUntil = performance.now() + durationMs;
-    }
-
-    function drawToast(now) {
-      if (now >= toastUntil || !toastText) return;
-      if (bleStateChangeValid && (now - bleStateChangeAnimTime < ANIM_BLE_MS)) return;
+    function drawToastOverlay(ms) {
+      if (ms >= toastUntil || !toastText) return;
+      if (ms - bleStateChangeAnimTime < ANIM_BLE_MS) return;
       fillRect(0, 54, 128, 10, 0);
-      const bw = measureTextWidth(toastText, 1);
+      const { w: bw } = getTextBounds(toastText, 1);
       const x = 64 - Math.floor(bw / 2);
       drawRect(x - 4, 54, bw + 8, 10, 1);
       printText(toastText, x, 55, 1);
     }
 
-    // ========================================================
-    // FIRMWARE UI PAGES PIXEL REPLICATION (3-ZONE LAYOUT)
-    // ========================================================
+    function drawPageDots() {
+      if (sysState !== SYS_IDLE) return;
+      for (let i = 0; i < PAGE_COUNT; i++) {
+        const x = 40 + i * 12;
+        if (i === currentPage) fillRect(x - 3, 58, 7, 3, 1);
+        else fillRect(x - 1, 59, 3, 2, 1);
+      }
+    }
 
-    // Page 0: Home Dashboard
+    function drawProgressBar(y, elapsed, total) {
+      drawRect(14, y, 100, 6, 1);
+      if (total === 0) {
+        const scanPos = Math.floor((elapsed / 25) % 88);
+        fillRect(16 + scanPos, y + 1, 10, 4, 1);
+        return;
+      }
+      const fill = Math.max(0, Math.min(96, Math.floor((elapsed * 96) / total)));
+      fillRect(16, y + 1, fill, 4, 1);
+    }
+
+    // -------------------------------------------------------------------------
+    // 5 FIRMWARE PAGES (EXACT COORDINATE PARITY)
+    // -------------------------------------------------------------------------
     function drawPageHome(ms) {
       printText("SWASTHYASETU AI", 2, 1, 1);
-      drawLine(0, 10, 128, 10, 1);
+      drawFastHLine(0, 10, 128, 1);
 
       const pulse = Math.floor(ms / 400) % 2 === 0;
       if (pulse) fillCircle(64, 27, 6, 1);
       else drawCircle(64, 27, 6, 1);
-
       const radarR = 9 + Math.floor(breathe01(ms, 3000) * 3);
       drawCircle(64, 27, radarR, 1);
-
       const angle = (ms / 12) % 360;
-      const dotX = Math.floor(64 + 12.0 * Math.cos(angle * Math.PI / 180));
-      const dotY = Math.floor(27 + 12.0 * Math.sin(angle * Math.PI / 180));
+      const dotX = Math.floor(64 + 12 * Math.cos(angle * Math.PI / 180));
+      const dotY = Math.floor(27 + 12 * Math.sin(angle * Math.PI / 180));
       fillRect(dotX - 1, dotY - 1, 3, 3, 1);
 
-      // Left Battery Status Meter
       printText(`${batteryPercent}%`, 2, 15, 1);
       drawRect(2, 25, 16, 8, 1);
       fillRect(18, 27, 2, 4, 1);
       const bFill = Math.max(1, Math.min(14, Math.floor((batteryPercent * 14) / 100)));
       fillRect(3, 26, bFill, 6, 1);
 
-      // Right BLE Radio Status
       printText("BLE", 95, 14, 1);
       if (deviceConnected) {
         fillCircle(104, 33, 2, 1);
@@ -1017,47 +1855,46 @@
         drawCircle(104, 33, 3, 1);
       }
 
-      drawLine(0, 42, 128, 42, 1);
+      drawFastHLine(0, 42, 128, 1);
       printText(deviceConnected ? "READY  [LINK OK]" : "SEARCHING PHONE...", 4, 45, 1);
     }
 
-    // Page 1: Pulse Oximeter (SpO2 & HR)
     function drawPageSpO2(ms) {
       printText("PULSE OXIMETER", 0, 1, 1);
-      drawLine(0, 10, 128, 10, 1);
+      drawFastHLine(0, 10, 128, 1);
 
       if (sysState === MEASURE_SPO2) {
         if (ms - measurementStartAnimTime < ANIM_STING_MS) {
           drawStartSting(ms, "SpO2");
           return;
         }
-        const elapsed = ms - measurementStartTime;
         if (!fingerPresent) {
           printText("PLACE FINGER...", 0, 18, 1);
           printText("Rest gently on glass", 0, 30, 1);
-        } else if (elapsed < 1200) {
+        } else if (!maxFound) {
+          printText("MAX30102 ABSENT", 0, 18, 1);
+          printText("Check I2C1 bus", 0, 30, 1);
+        } else if (ppgSamples < 100) {
           printText("CALIBRATING...", 0, 18, 1);
-          const pct = Math.min(99, Math.floor((elapsed / 1200) * 100));
-          printText(`Acquiring: ${pct}%`, 0, 30, 1);
-        } else if (elapsed < 2200) {
+          printText(`Acquiring: ${ppgSamples}%`, 0, 30, 1);
+        } else if (ppgAlgoCount <= 3) {
           printText("SETTLING...", 0, 18, 1);
           printText("Hold finger still", 0, 30, 1);
         } else {
-          printText(`HR:   ${heartRate} BPM`, 0, 14, 1);
-          printText(`SpO2: ${spo2} %`, 0, 24, 1);
-
-          if (spo2Locked) {
+          printText(`HR:   ${currentHr} BPM`, 0, 14, 1);
+          printText(`SpO2: ${currentSpo2} %`, 0, 24, 1);
+          if (lowPerfusion) {
+            printText("Low signal - relax", 0, 34, 1);
+          } else if (spo2Locked) {
             printText("[ LOCKED ]", 0, 34, 1);
           } else {
             const dots = ".".repeat(Math.floor(ms / 500) % 4);
             printText("Stabilizing" + dots, 0, 34, 1);
           }
-
-          if (showHeartIcon) {
-            drawBitmap(104, 15, bmp_heart_16, 16, 16);
-          }
+          if (showHeartIcon) drawBitmap(104, 15, bmp_heart_16, 16, 16, 1);
         }
 
+        const elapsed = ms - measurementStartTime;
         if (measurementDuration === 0) {
           const sec = Math.floor(elapsed / 1000);
           const mm = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -1068,19 +1905,18 @@
       } else if (justCompleted(PAGE_SPO2, ms)) {
         drawCompleteCelebration(ms);
       } else {
-        printText(`Last: ${spo2}% | ${heartRate}bpm`, 0, 16, 1);
+        printText(`Last: ${currentSpo2}% | ${currentHr}bpm`, 0, 16, 1);
         printText("BTN1: Start 30s", 0, 30, 1);
         printText("Hold BTN1: Continuous", 0, 42, 1);
       }
     }
 
-    // Page 2: ECG Monitor (bounded y=12..53 viewport)
     function drawPageECG(ms) {
       if (sysState === MEASURE_ECG || sysState === MEASURE_DUAL) {
         const elapsed = ms - measurementStartTime;
         if (ms - measurementStartAnimTime < ANIM_STING_MS) {
           printText(sysState === MEASURE_DUAL ? "DUAL MONITOR" : "ECG MONITOR", 0, 1, 1);
-          drawLine(0, 10, 128, 10, 1);
+          drawFastHLine(0, 10, 128, 1);
           drawStartSting(ms, sysState === MEASURE_DUAL ? "DUAL" : "ECG");
           return;
         }
@@ -1093,17 +1929,22 @@
             const ss = String(sec % 60).padStart(2, '0');
             printText(`${mm}:${ss}[C]`, 57, 1, 1);
           }
-          drawLine(0, 10, 128, 10, 1);
+          drawFastHLine(0, 10, 128, 1);
           drawLeadOffPrompt(ms);
           drawProgressBar(57, elapsed, measurementDuration);
           return;
         }
 
+        let hdrLeft = "";
         if (sysState === MEASURE_DUAL) {
-          printText(`${heartRate}B ${spo2}%`, 0, 1, 1);
+          const hrS = currentHr > 0 ? `${currentHr}B` : "--B";
+          const spS = currentSpo2 > 0 ? `${currentSpo2}%` : "--%";
+          hdrLeft = `${hrS} ${spS}`;
         } else {
-          printText(`${heartRate} BPM`, 0, 1, 1);
+          hdrLeft = currentHr > 0 ? `${currentHr} BPM` : "-- BPM";
         }
+        printText(hdrLeft, 0, 1, 1);
+
         if (measurementDuration === 0) {
           const sec = Math.floor(elapsed / 1000);
           const mm = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -1111,28 +1952,47 @@
           printText(`${mm}:${ss}[C]`, 57, 1, 1);
         }
         if (showHeartIcon) fillCircle(108, 4, 2, 1);
-        drawLine(0, 10, 128, 10, 1);
+        drawFastHLine(0, 10, 128, 1);
 
-        // Auto-scaled ECG Graph Viewport (y=12..53)
+        // Snapshot & auto-scale strictly inside y=12..53
+        const buf = new Int16Array(128);
+        for (let i = 0; i < 128; i++) buf[i] = ecgHistory[(ecgHead + i) & 127];
+
+        let lo = buf[0], hi = buf[0];
+        for (let i = 1; i < 128; i++) {
+          if (buf[i] < lo) lo = buf[i];
+          if (buf[i] > hi) hi = buf[i];
+        }
+        const MIN_SPAN = 200;
+        let span = hi - lo;
+        if (span < MIN_SPAN) {
+          const mid = Math.floor((lo + hi) / 2);
+          lo = mid - MIN_SPAN / 2;
+          hi = mid + MIN_SPAN / 2;
+          span = MIN_SPAN;
+        }
+
         const Y_TOP = 12, Y_BOTTOM = 53, Y_PAD = 2;
         const USABLE_H = (Y_BOTTOM - Y_PAD) - (Y_TOP + Y_PAD);
-        let lo = -12, hi = 26;
-        for (let i = 0; i < 128; i++) {
-          const v = ecgHistory[(ecgHead + i) & 127];
-          if (v < lo) lo = v;
-          if (v > hi) hi = v;
-        }
-        const span = Math.max(24, hi - lo);
-        const yZero = Math.max(Y_TOP, Math.min(Y_BOTTOM, (Y_BOTTOM - Y_PAD) - Math.floor(((0 - lo) * USABLE_H) / span)));
+
+        let yZero = (lo <= 0 && hi >= 0)
+          ? (Y_BOTTOM - Y_PAD) - Math.floor(((0 - lo) * USABLE_H) / span)
+          : Math.floor((Y_TOP + Y_BOTTOM) / 2);
+        yZero = Math.max(Y_TOP, Math.min(Y_BOTTOM, yZero));
         for (let x = 0; x < 128; x += 4) drawPixel(x, yZero, 1);
         for (let x = 0; x < 128; x += 32) {
           drawPixel(x, Y_TOP, 1);
           drawPixel(x, Y_BOTTOM, 1);
         }
-        const mapY = (v) => Math.max(Y_TOP, Math.min(Y_BOTTOM, (Y_BOTTOM - Y_PAD) - Math.floor(((v - lo) * USABLE_H) / span)));
-        let prevY = mapY(ecgHistory[ecgHead & 127]);
+
+        const mapY = (v) => {
+          let y = (Y_BOTTOM - Y_PAD) - Math.floor(((v - lo) * USABLE_H) / span);
+          return Math.max(Y_TOP, Math.min(Y_BOTTOM, y));
+        };
+
+        let prevY = mapY(buf[0]);
         for (let x = 1; x < 128; x++) {
-          const y = mapY(ecgHistory[(ecgHead + x) & 127]);
+          const y = mapY(buf[x]);
           drawLine(x - 1, prevY, x, y, 1);
           prevY = y;
         }
@@ -1140,20 +2000,19 @@
         drawProgressBar(57, elapsed, measurementDuration);
       } else if (justCompleted(PAGE_ECG, ms)) {
         printText("ECG MONITOR", 0, 1, 1);
-        drawLine(0, 10, 128, 10, 1);
+        drawFastHLine(0, 10, 128, 1);
         drawCompleteCelebration(ms);
       } else {
         printText("ECG MONITOR", 0, 1, 1);
-        drawLine(0, 10, 128, 10, 1);
+        drawFastHLine(0, 10, 128, 1);
         printText("BTN1: Start 30s ECG", 0, 20, 1);
         printText("Hold: ECG+SpO2 Dual", 0, 34, 1);
       }
     }
 
-    // Page 3: Body Temperature
     function drawPageTemp(ms) {
       printText("BODY TEMPERATURE", 0, 1, 1);
-      drawLine(0, 10, 128, 10, 1);
+      drawFastHLine(0, 10, 128, 1);
 
       if (sysState === MEASURE_TEMP) {
         if (ms - measurementStartAnimTime < ANIM_STING_MS) {
@@ -1162,14 +2021,12 @@
         }
         drawRect(58, 13, 8, 28, 1);
         drawCircle(62, 45, 5, 1);
-
         const elapsed = ms - measurementStartTime;
         const dur = measurementDuration > 0 ? measurementDuration : 5000;
         const phase = measurementDuration > 0 ? elapsed : (elapsed % dur);
-        const fillHeight = Math.min(26, Math.floor((phase * 26) / dur));
-
+        const fillH = Math.min(26, Math.floor((phase * 26) / dur));
         fillCircle(62, 45, 3, 1);
-        fillRect(60, 40 - fillHeight, 4, fillHeight, 1);
+        fillRect(60, 40 - fillH, 4, fillH, 1);
         drawProgressBar(57, elapsed, measurementDuration);
       } else if (justCompleted(PAGE_TEMP, ms)) {
         drawCompleteCelebration(ms);
@@ -1179,286 +2036,584 @@
       }
     }
 
-    // Page 4: System Status
     function drawPageSys() {
       printText("SYSTEM STATUS", 0, 1, 1);
       printText(soundMuted ? "SND-" : "SND+", 84, 1, 1);
-      drawLine(0, 10, 128, 10, 1);
+      drawFastHLine(0, 10, 128, 1);
 
-      printText(`Bat: ${batteryPercent}% (3.92V)`, 0, 13, 1);
-      printText("SQI E:95 P:92 [OK]", 0, 21, 1);
-      printText("Sens MLX:+ MAX:+", 0, 29, 1);
-      printText("Aux  ENV:+ IMU:+", 0, 37, 1);
-      const txLabel = bleFrames >= 10000 ? `${Math.floor(bleFrames / 1000)}k` : `${bleFrames}`;
-      printText(`BLE:${deviceConnected ? 'LINKED' : 'ADV'} Tx:${txLabel}`, 0, 45, 1);
+      const v = voltageFromBatteryPercent(batteryPercent);
+      printText(`Bat: ${batteryPercent}% (${v.toFixed(2)}V)`, 0, 13, 1);
+
+      const tag = dualConcordance === 0 ? " [OK]" : (dualConcordance === 3 ? " [DIV]" : "");
+      printText(`SQI E:${currentEcgSqi} P:${currentPpgSqi}${tag}`, 0, 21, 1);
+      printText(`Sens MLX:${mlxFound ? '+' : '-'} MAX:${maxFound ? '+' : '-'}`, 0, 29, 1);
+      printText(`Aux  ENV:${bmeFound ? '+' : '-'} IMU:${mpuFound ? '+' : '-'}`, 0, 37, 1);
+      const bleSt = deviceConnected ? "LINKED" : "ADV";
+      const txStr = bleFrames >= 10000 ? `${Math.floor(bleFrames / 1000)}k` : `${bleFrames}`;
+      printText(`BLE:${bleSt} Tx:${txStr}`, 0, 45, 1);
     }
 
-    // ========================================================
-    // BOOT ANIMATION (~4.2 s synced with M_STARTUP_SONG)
-    // ========================================================
+    // -------------------------------------------------------------------------
+    // BOOT SEQUENCE (SYNCED WITH M_STARTUP_SONG ~4.0 s)
+    // -------------------------------------------------------------------------
     function renderBootAnimation(ms) {
       const elapsed = ms - bootStartTime;
+      displayInverted = false;
 
-      if (elapsed < 720) {
-        // Branded title reveal
-        const t = Math.min(1, elapsed / 660);
-        const revealX = Math.floor(easeOutCubic(t) * 128);
+      if (elapsed < 1100) {
+        // Stage 0: Title reveal (0..550ms) + heart blips (550..1100ms)
+        const f = Math.min(7, Math.max(1, Math.floor((elapsed / 550) * 7) + 1));
+        const revealX = Math.floor(easeOutCubic(f / 7) * 128);
         printText("SWASTHYA", 16, 8, 2);
         printText("SETU AI", 22, 26, 2);
         fillRect(revealX, 6, 128 - revealX, 36, 0);
-      } else if (elapsed < 1400) {
-        // Heart blips below SETU AI (y=45..60) + invert flash
-        if (elapsed >= 1320 && elapsed < 1360) {
-          fillRect(0, 0, 128, 64, 1);
-          return;
+
+        if (!bootSongTriggered) {
+          bootSongTriggered = true;
+          if (audioUnlocked) sndPlay('STARTUP_SONG');
         }
-        printText("SWASTHYA", 16, 8, 2);
-        printText("SETU AI", 22, 26, 2);
-        const p = elapsed - 720;
-        if (p < 140 || (p >= 240 && p < 380) || p >= 480) {
-          drawBitmap(56, 45, bmp_heart_16, 16, 16);
+
+        if (elapsed >= 550 && elapsed < 1030) {
+          const bPhase = elapsed - 550;
+          const cycle = 160;
+          const idx = Math.floor(bPhase / cycle);
+          const local = bPhase % cycle;
+          if ((idx < 2 && local < 95) || idx >= 2) {
+            drawBitmap(56, 45, bmp_heart_16, 16, 16, 1);
+          }
+        } else if (elapsed >= 1030) {
+          drawBitmap(56, 45, bmp_heart_16, 16, 16, 1);
+          if (elapsed < 1070) displayInverted = true;
         }
-      } else if (elapsed < 2250) {
-        // Plus-shaped Band-Aid cross arm by arm + invert flash
-        if (elapsed >= 2160 && elapsed < 2205) {
-          fillRect(0, 0, 128, 64, 1);
-          return;
-        }
-        const stageT = Math.min(1, (elapsed - 1400) / 560);
-        const cx = 64, cy = 30, arm = 4;
-        const step = Math.floor(easeOutCubic(stageT) * 18);
+      } else if (elapsed < 2050) {
+        // Stage 1: Band-Aid cross arms + label
+        const t = Math.min(1, (elapsed - 1100) / 600);
+        const cx = 64, cy = 30, arm = 4, armLen = Math.floor(easeOutCubic(t) * 18);
         fillRect(cx - arm, cy - arm, arm * 2, arm * 2, 1);
-        if (step > 0) {
-          drawRect(cx - arm, cy - arm - step, arm * 2, step, 1);
-          drawRect(cx + arm, cy - arm, step, arm * 2, 1);
-          drawRect(cx - arm, cy + arm, arm * 2, step, 1);
-          drawRect(cx - arm - step, cy - arm, step, arm * 2, 1);
+        if (armLen > 0) {
+          drawRect(cx - arm, cy - arm - armLen, arm * 2, armLen, 1);
+          drawRect(cx + arm, cy - arm, armLen, arm * 2, 1);
+          drawRect(cx - arm, cy + arm, arm * 2, armLen, 1);
+          drawRect(cx - arm - armLen, cy - arm, armLen, arm * 2, 1);
         }
-        if (stageT > 0.85) printText("SWASTHYASETU AI", 19, 55, 1);
-      } else if (elapsed < 3060) {
-        // Tagline card slides in smoothly
-        const slideT = Math.min(1, (elapsed - 2250) / 480);
-        const offset = 64 - Math.floor(easeOutCubic(slideT) * 64);
+        if (t >= 0.95) printText("SWASTHYASETU AI", 19, 55, 1);
+        if (elapsed > 1860 && elapsed < 1920) displayInverted = true;
+      } else if (elapsed < 2900) {
+        // Stage 2: Tagline card
+        const t = Math.min(1, (elapsed - 2050) / 480);
+        const offset = 64 - Math.floor(easeOutCubic(t) * 64);
         drawRect(4 + offset, 6, 120, 52, 1);
-        if (slideT > 0.35) {
-          const textOff = Math.floor(offset / 2);
-          printText("Record vitals.", 14 + textOff, 14, 1);
-          printText("Get triage.", 14 + textOff, 26, 1);
-          printText("No internet needed.", 14 + textOff, 38, 1);
+        if (t > 0.35) {
+          const tf = Math.floor(offset / 2);
+          printText("Record vitals.", 14 + tf, 14, 1);
+          printText("Get triage.", 14 + tf, 26, 1);
+          printText("No internet needed.", 14 + tf, 38, 1);
         }
-      } else if (elapsed < 4250) {
-        // Hardware diagnostics with checkmarks + progress bar
+      } else if (elapsed < 4050) {
+        // Stage 3: Hardware diag + loading bar
+        const d = elapsed - 2900;
         drawRect(0, 0, 128, 64, 1);
         printText("AI HARDWARE DIAG", 10, 6, 1);
-        drawLine(8, 16, 120, 16, 1);
-
-        const diagT = elapsed - 3060;
-        if (diagT > 120) {
-          printText("MLX90614 TEMP", 10, 22, 1);
-          drawBootCheck(106, 22);
+        drawFastHLine(8, 16, 112, 1);
+        if (d > 80) {
+          printText(mlxFound ? "MLX90614 TEMP" : "[WARN] MLX MISSING", 10, 22, 1);
+          if (mlxFound) drawBootCheck(106, 22);
         }
-        if (diagT > 270) {
-          printText("MAX30102 PPG", 10, 33, 1);
-          drawBootCheck(106, 33);
+        if (d > 220) {
+          printText(maxFound ? "MAX30102 PPG" : "[WARN] MAX MISSING", 10, 33, 1);
+          if (maxFound) drawBootCheck(106, 33);
         }
-        if (diagT > 420) {
+        if (d > 360) {
           printText("AD8232 ECG", 10, 44, 1);
           drawBootCheck(106, 44);
         }
-
-        const barW = Math.min(106, Math.max(0, Math.floor(((diagT - 420) * 106) / 600)));
+        const steps = Math.min(6, Math.max(0, Math.floor((d - 420) / 100)));
+        const barW = Math.min(106, steps * 18);
         drawRect(10, 55, 108, 4, 1);
-        if (diagT > 420) fillRect(11, 56, barW, 2, 1);
+        if (barW > 0) fillRect(11, 56, barW, 2, 1);
       } else {
         isBooting = false;
+        forceDisplayRedraw = true;
       }
     }
 
-    // ========================================================
-    // MAIN RENDER & UPDATE LOOP
-    // ========================================================
-    function loop(ms) {
-      clearScreen();
-
-      if (isBooting) {
-        renderBootAnimation(ms);
-      } else {
-        switch (currentPage) {
-          case PAGE_HOME: drawPageHome(ms); break;
-          case PAGE_SPO2: drawPageSpO2(ms); break;
-          case PAGE_ECG:  drawPageECG(ms);  break;
-          case PAGE_TEMP: drawPageTemp(ms); break;
-          case PAGE_SYS:  drawPageSys();    break;
-        }
-
-        drawLowBatteryOverlay(ms);
-        drawPageDots();
-        drawToast(ms);
-        drawBleStateChangeOverlay(ms);
-      }
-
-      // ECG Sample synthesis (250 Hz simulation)
-      if (sysState === MEASURE_ECG || sysState === MEASURE_DUAL) {
-        ecgPhase += (heartRate / 60) * 0.08;
-        let v = Math.sin(ecgPhase) * 4;
-        // QRS peak simulation
-        if ((ecgPhase % (Math.PI * 2)) < 0.25) {
-          v += Math.sin((ecgPhase % (Math.PI * 2)) * 12) * 22;
-        }
-        ecgHistory[ecgHead] = Math.floor(v);
-        ecgHead = (ecgHead + 1) % 128;
-      }
-
-      // Heartbeat pulse triggers
-      const beatInterval = (60 / heartRate) * 1000;
-      if (ms - lastBeatTime >= beatInterval) {
-        lastBeatTime = ms;
-        showHeartIcon = true;
-        setTimeout(() => { showHeartIcon = false; }, 140);
-
-        if (sysState === MEASURE_SPO2 && fingerPresent && (ms - measurementStartTime > 2200)) {
-          // Pulse oximeter tone (pitch tied to SpO2: 1800..2600 Hz, matching firmware)
-          const clampedSpo2 = Math.max(80, Math.min(100, spo2));
-          const pitch = 1800 + (clampedSpo2 - 80) * 40;
-          sndPlayBeat(pitch);
-        }
-      }
-
-      // Auto-finish of timed sessions -> Reading Saved celebration
-      if (sysState !== SYS_IDLE && measurementDuration > 0) {
-        if (ms - measurementStartTime >= measurementDuration) {
-          sysState = SYS_IDLE;
-          justCompletedPage = currentPage;
-          completeAnimTime = ms;
-          sndPlay('COMPLETE');
-        }
-      }
-
-      updateHardwareLed(ms);
-      requestAnimationFrame(loop);
+    // -------------------------------------------------------------------------
+    // MEASUREMENT LIFECYCLE + 250 Hz PHYSIOLOGY ENGINE
+    // -------------------------------------------------------------------------
+    function resetEcgHistory() {
+      ecgHistory.fill(0);
+      ecgHead = 0;
+      ecgDecimator = 0;
+      ecgPeakAccum = 0;
     }
 
-    function startSimSession(mode, page, durationMs) {
-      sysState = mode;
-      currentPage = page;
-      measurementDuration = durationMs;
-      const now = performance.now();
+    function resetPpgDsp() {
+      ppgSamples = 0;
+      ppgAlgoCount = 0;
+      spo2Locked = false;
+      stableRun = 0;
+      currentPpgSqi = 0;
+    }
+
+    function powerSensors(targetMode, durMs, now) {
+      if ((targetMode === MEASURE_ECG || targetMode === MEASURE_DUAL) && chargerConnected) {
+        showToast("UNPLUG CHARGER", 1800, now);
+        sndPlay('DENIED');
+        serialLog('[SAFETY] Refused ECG/Dual start: TP4056 /CHRG LOW');
+        return;
+      }
+      sysState = targetMode;
       measurementStartTime = now;
-      measurementStartAnimTime = now;
-      justCompletedPage = -1;
-      sndPlay('START');
+      measurementDuration = durMs;
+      forceDisplayRedraw = true;
+
+      if (targetMode === MEASURE_ECG || targetMode === MEASURE_DUAL) {
+        resetEcgHistory();
+        resetEcgDsp();
+        if (targetMode === MEASURE_DUAL) resetPpgDsp();
+      } else if (targetMode === MEASURE_SPO2) {
+        resetPpgDsp();
+      }
+
+      if (targetMode !== SYS_IDLE) {
+        measurementStartAnimTime = now;
+        animBurstUntil = now + ANIM_STING_MS + 60;
+        sndPlay('START');
+        serialLog(`[MODE] -> ${STATE_NAMES[targetMode]} (${durMs === 0 ? 'CONT' : (durMs / 1000) + 's'})`);
+      } else {
+        serialLog('[MODE] -> SYS_IDLE');
+      }
     }
 
-    // ========================================================
-    // BUTTON EVENT HANDLERS (BTN2=NEXT/HOME, BTN3=BACK/MUTE)
-    // ========================================================
+    function finishMeasurement(now, manualStop = false) {
+      let hasReading = true;
+      if (sysState === MEASURE_TEMP && !mlxFound) hasReading = false;
+      if (sysState === MEASURE_SPO2 && (!fingerPresent || !maxFound || currentSpo2 === 0)) hasReading = false;
+
+      if (hasReading) {
+        measurementCompleteAnimTime = now;
+        measurementCompletePage = currentPage;
+        sndPlay('COMPLETE');
+        animBurstUntil = now + ANIM_COMPLETE_MS + 60;
+        serialLog(`[DONE] Saved ${STATE_NAMES[sysState]} reading`);
+      } else {
+        measurementCompletePage = PAGE_HOME;
+        showToast("NO READING", 1500, now);
+        sndPlay(manualStop ? 'STOP' : 'DENIED');
+        serialLog('[DONE] Stopped with no valid reading');
+      }
+      powerSensors(SYS_IDLE, 0, now);
+    }
+
+    function sampleRawEcgAdc(tSec, beatPeriodSec, beatIdx) {
+      // Raw 12-bit centered ADC counts (~1500 midpoint) before DSP conditioning
+      const phase = (tSec % beatPeriodSec) / beatPeriodSec;
+      let mv = 0;
+      if (ecgProfile === 'pvc' && (beatIdx % 4 === 3)) {
+        const d = phase - 0.36;
+        mv -= 1.05 * Math.exp(-0.5 * (d / 0.032) ** 2);
+        mv += 0.36 * Math.exp(-0.5 * ((phase - 0.56) / 0.055) ** 2);
+      } else {
+        if (ecgProfile !== 'afib') {
+          mv += 0.12 * Math.exp(-0.5 * ((phase - 0.16) / 0.022) ** 2);
+        } else {
+          mv += 0.04 * Math.sin(2 * Math.PI * 6.5 * tSec) + 0.03 * Math.sin(2 * Math.PI * 8.1 * tSec);
+        }
+        mv -= 0.09 * Math.exp(-0.5 * ((phase - 0.258) / 0.008) ** 2);
+        mv += 0.95 * Math.exp(-0.5 * ((phase - 0.285) / 0.010) ** 2);
+        mv -= 0.22 * Math.exp(-0.5 * ((phase - 0.315) / 0.009) ** 2);
+        mv += 0.24 * Math.exp(-0.5 * ((phase - 0.50) / 0.045) ** 2);
+      }
+      let adc = 1500 + mv * 700;
+      if (ecgProfile === 'mains50') {
+        adc += 240 * Math.sin(2 * Math.PI * 50 * tSec);
+      }
+      if (ecgProfile === 'wander') {
+        adc += 280 * Math.sin(2 * Math.PI * 0.35 * tSec);
+      }
+      adc += (Math.random() - 0.5) * 14;
+      return Math.max(0, Math.min(4095, Math.round(adc)));
+    }
+
+    function stepPhysiology(dtMs, now) {
+      if (isBooting) return;
+
+      // Auto-timeout timed measurements
+      if (sysState !== SYS_IDLE && measurementDuration > 0) {
+        if (now - measurementStartTime >= measurementDuration) {
+          finishMeasurement(now, false);
+          return;
+        }
+      }
+
+      // Advance 250 Hz ECG simulation in exact 4ms steps through REAL DSP chain
+      simSampleAccMs += dtMs;
+      while (simSampleAccMs >= 4) {
+        simSampleAccMs -= 4;
+        simTotalSec += 0.004;
+
+        if (sysState === MEASURE_ECG || sysState === MEASURE_DUAL) {
+          beatPhaseSec += 0.004;
+          if (beatPhaseSec >= currentBeatPeriodSec) {
+            beatPhaseSec -= currentBeatPeriodSec;
+            beatCounter++;
+            const jitter = ecgProfile === 'afib' ? (0.72 + Math.random() * 0.56) : 1.0;
+            currentBeatPeriodSec = (60 / targetHr) * jitter;
+          }
+
+          if (!leadOff) {
+            const rawAdc = sampleRawEcgAdc(simTotalSec, currentBeatPeriodSec, beatCounter);
+            const filtered = processEcgSampleThroughDsp(rawAdc, now);
+            const s16 = Math.max(-32767, Math.min(32767, Math.round(filtered)));
+            if (ecgDecimator === 0 || Math.abs(s16) > Math.abs(ecgPeakAccum)) {
+              ecgPeakAccum = s16;
+            }
+            if (++ecgDecimator >= 4) {
+              ecgHistory[ecgHead] = ecgPeakAccum;
+              ecgHead = (ecgHead + 1) % 128;
+              ecgDecimator = 0;
+              ecgPeakAccum = 0;
+            }
+            if (deviceConnected) {
+              ecgPacketBuf.push(s16 & 0xFF, (s16 >> 8) & 0xFF);
+              if (ecgPacketBuf.length >= 16) {
+                const pkt = new Uint8Array(20);
+                pkt[0] = 0x02;
+                pkt[1] = 0x01;
+                pkt[2] = ecgSeq & 0xFF;
+                pkt[3] = (ecgSeq >> 8) & 0xFF;
+                for (let k = 0; k < 16; k++) pkt[4 + k] = ecgPacketBuf[k];
+                ecgPacketBuf.length = 0;
+                ecgSeq = (ecgSeq + 1) & 0xFFFF;
+                bleFrames++;
+                if (simBus) simBus.postMessage({ type: 'ecg', payload: Array.from(pkt) });
+              }
+            }
+          } else {
+            currentEcgSqi = 0;
+          }
+        }
+      }
+
+      // PPG 25 Hz state machine during MEASURE_SPO2 or MEASURE_DUAL
+      if (sysState === MEASURE_SPO2 || sysState === MEASURE_DUAL) {
+        if (!fingerPresent || !maxFound) {
+          ppgSamples = 0;
+          ppgAlgoCount = 0;
+          spo2Locked = false;
+          currentPpgSqi = 0;
+          if (sysState === MEASURE_SPO2) {
+            currentHr = 0;
+            currentSpo2 = 0;
+          }
+        } else {
+          const stepMs = fastPpgDemo ? 10 : 40; // 40ms = 25 sps real, 10ms = 4x fast demo
+          if (now - lastPpgTick >= stepMs) {
+            lastPpgTick = now;
+            if (ppgSamples < 100) {
+              ppgSamples++;
+              lastPpgWindow = now;
+            } else {
+              const winMs = fastPpgDemo ? 250 : 1000;
+              if (now - lastPpgWindow >= winMs) {
+                lastPpgWindow = now;
+                ppgAlgoCount++;
+                currentPpgSqi = lowPerfusion ? 15 : 91;
+                if (ppgAlgoCount > 3 && !lowPerfusion) {
+                  spo2Hr = targetHr;
+                  if (sysState === MEASURE_SPO2) currentHr = spo2Hr;
+                  currentSpo2 = targetSpo2;
+                  stableRun++;
+                  if (stableRun === 3 && !spo2Locked) {
+                    spo2Locked = true;
+                    if (sysState === MEASURE_SPO2) sndPlay('LOCKED');
+                    serialLog(`[PPG] LOCKED SpO2=${currentSpo2}% HR=${currentHr}bpm SQI=${currentPpgSqi}`);
+                  }
+                }
+              }
+            }
+          }
+
+          // PPG optical beat icon & hospital oximeter beep (SpO2 mode only)
+          if (sysState === MEASURE_SPO2 && ppgSamples >= 100 && !lowPerfusion) {
+            const beatMs = (60 / targetHr) * 1000;
+            if (now - lastEcgRPeakMs >= beatMs) {
+              lastEcgRPeakMs = now;
+              lastRrMs = Math.round(beatMs);
+              showHeartIcon = true;
+              heartIconUntil = now + 130;
+              const pitch = 1800 + Math.max(0, Math.min(20, targetSpo2 - 80)) * 40;
+              sndPlayBeat(pitch);
+            }
+          }
+        }
+      }
+
+      if (showHeartIcon && now >= heartIconUntil) showHeartIcon = false;
+
+      // Dual-rate concordance calculation
+      if (ecgHr > 0 && spo2Hr > 0 && !leadOff && fingerPresent) {
+        dualConcordance = (ecgProfile === 'afib' || Math.abs(ecgHr - spo2Hr) > 8) ? 3 : 0;
+      } else {
+        dualConcordance = 4;
+      }
+
+      // 4 Hz Telemetry frame builder & BLE Tx counter (+ 1 Hz 6e400006 status)
+      if (now - lastTelemetryTx >= 250) {
+        lastTelemetryTx = now;
+        if (deviceConnected) {
+          if (sysState !== SYS_IDLE && sysState !== MEASURE_ECG && sysState !== MEASURE_DUAL) {
+            bleFrames += 1;
+          }
+          const tx = buildTelemetryBytes(now);
+          if (simBus) simBus.postMessage({ type: 'telemetry', payload: Array.from(tx) });
+          if (now - lastStatusTx >= 1000) {
+            lastStatusTx = now;
+            const st = buildStatusBytes(now);
+            if (simBus) simBus.postMessage({ type: 'status', payload: Array.from(st) });
+          }
+          updateBleInspector(now);
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 20-BYTE BLE TELEMETRY + 16-BYTE STATUS WIRE INSPECTOR
+    // -------------------------------------------------------------------------
+    const BYTE_LABELS = [
+      'id', 'ver', 'HR', 'SpO2', 'T_L', 'T_H', 'RR_L', 'RR_H', 'SQI', 'flg',
+      'PTL', 'PTH', 'SBP', 'DBP', 'Bat', 'St', 'U0', 'U1', 'U2', 'U3'
+    ];
+
+    function buildTelemetryBytes(now = performance.now()) {
+      const tx = new Uint8Array(20);
+      tx[0] = 0x01;
+      tx[1] = 0x01; // PROTOCOL_VERSION
+      tx[2] = currentHr & 0xFF;
+      tx[3] = currentSpo2 & 0xFF;
+      const temp100 = Math.round(bodyTemp * 100);
+      tx[4] = temp100 & 0xFF;
+      tx[5] = (temp100 >> 8) & 0xFF;
+      tx[6] = lastRrMs & 0xFF;
+      tx[7] = (lastRrMs >> 8) & 0xFF;
+      tx[8] = leadOff ? 0 : currentEcgSqi;
+      let flags = 0;
+      if (showHeartIcon) flags |= 0x01;
+      if (mpuFound && now < fallLatchedUntil) flags |= 0x02;
+      if (leadOff) flags |= 0x04;
+      if (!fingerPresent && (sysState === MEASURE_SPO2 || sysState === MEASURE_DUAL)) flags |= 0x08;
+      if (spo2Locked && (sysState === MEASURE_SPO2 || sysState === MEASURE_DUAL)) flags |= 0x10;
+      if (lowPerfusion && fingerPresent && (sysState === MEASURE_SPO2 || sysState === MEASURE_DUAL)) flags |= 0x20;
+      tx[9] = flags;
+      tx[14] = batteryPercent & 0xFF;
+      tx[15] = sysState & 0xFF;
+      const up = Math.floor(now) >>> 0;
+      tx[16] = up & 0xFF;
+      tx[17] = (up >> 8) & 0xFF;
+      tx[18] = (up >> 16) & 0xFF;
+      tx[19] = (up >> 24) & 0xFF;
+      return tx;
+    }
+
+    function buildStatusBytes(now = performance.now()) {
+      const st = new Uint8Array(16);
+      st[0] = 0x03;
+      st[1] = 0x01;
+      const tX100 = bmeFound ? Math.round(envTempC * 100) : -32768;
+      st[2] = tX100 & 0xFF;
+      st[3] = (tX100 >> 8) & 0xFF;
+      const pX10 = bmeFound ? Math.round(envPressureHpa * 10) : 0;
+      st[4] = pX10 & 0xFF;
+      st[5] = (pX10 >> 8) & 0xFF;
+      st[6] = bmeFound ? (envHumidityPct & 0xFF) : 0xFF;
+      const dX100 = bmeFound ? Math.round(baroDeltaHpa * 100) : -32768;
+      st[7] = dX100 & 0xFF;
+      st[8] = (dX100 >> 8) & 0xFF;
+      let mask = 0;
+      if (mlxFound) mask |= 0x01;
+      if (maxFound) mask |= 0x02;
+      if (bmeFound) mask |= 0x04;
+      if (mpuFound) mask |= 0x08;
+      if (mpuFound && now < fallLatchedUntil) mask |= 0x10;
+      if (chargerConnected) mask |= 0x20;
+      st[9] = mask;
+      st[10] = (ecgHr > 0 && spo2Hr > 0) ? 1 : 0;
+      st[11] = currentPpgSqi & 0xFF;
+      st[12] = ecgHr & 0xFF;
+      st[13] = (ecgHr >> 8) & 0xFF;
+      st[14] = spo2Hr & 0xFF;
+      st[15] = (spo2Hr >> 8) & 0xFF;
+      return st;
+    }
+
+    function updateBleInspector(now = performance.now()) {
+      const bytes = buildTelemetryBytes(now);
+      const grid = document.getElementById('bleHexGrid');
+      if (grid) {
+        let html = '';
+        for (let i = 0; i < 20; i++) {
+          html += `<div class="hex-byte">${bytes[i].toString(16).padStart(2, '0').toUpperCase()}<span>${BYTE_LABELS[i]}</span></div>`;
+        }
+        grid.innerHTML = html;
+      }
+      const lblTx = document.getElementById('lblTxFrames');
+      if (lblTx) lblTx.textContent = `Tx: ${bleFrames}`;
+      const dec = document.getElementById('bleDecodedSummary');
+      if (dec) {
+        dec.textContent = `HR=${bytes[2]} bpm | SpO2=${bytes[3]}% | Temp=${bodyTemp.toFixed(2)}°C | RR=${lastRrMs}ms | SQI=${bytes[8]}% | Seq=${ecgSeq} | Flags=0x${bytes[9].toString(16).padStart(2, '0')} | State=${STATE_NAMES[bytes[15]]}`;
+      }
+      const stEl = document.getElementById('bleStatusSummary');
+      if (stEl) {
+        const st = buildStatusBytes(now);
+        const fallStr = (st[9] & 0x10) ? 'FALL!' : 'ok';
+        const chgStr = (st[9] & 0x20) ? 'CHG-LOCK' : 'batt';
+        stEl.textContent = `Status(6e400006): ENV=${bmeFound ? envPressureHpa.toFixed(1) + 'hPa Δ' + baroDeltaHpa.toFixed(1) : 'OFF'} | IMU=${mpuFound ? fallStr : 'OFF'} | PWR=${chgStr} | E:${ecgHr} P:${spo2Hr}`;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // HARDWARE LED / BUZZER / ARM VISUAL UPDATES
+    // -------------------------------------------------------------------------
+    const hwLed = document.getElementById('hwLed');
+    const hwBuzzer = document.getElementById('hwBuzzer');
+    const ppgGlass = document.getElementById('ppgGlass');
+
+    function updateHardwareIndicators(now) {
+      // LED GPIO2 priority matching firmware updateStatusLed()
+      let lit = false;
+      if (sysState === MEASURE_SPO2 || sysState === MEASURE_ECG || sysState === MEASURE_DUAL) {
+        lit = showHeartIcon;
+      } else if (now < ledButtonFlashUntil) {
+        lit = true;
+      } else if (ledBleBlinkPulsesLeft > 0) {
+        const elapsed = now - ledBleBlinkStartTime;
+        const cycle = 240;
+        if (elapsed >= ledBleBlinkPulsesLeft * cycle) {
+          ledBleBlinkPulsesLeft = 0;
+        } else {
+          lit = (elapsed % cycle) < 120;
+        }
+      } else {
+        lit = (now % 2500) < 25;
+      }
+      hwLed.classList.toggle('lit', lit);
+      hwBuzzer.classList.toggle('ringing', !soundMuted && now < buzzerRingUntil);
+
+      // PPG Red/IR LED glow when MAX30102 active
+      const ppgOn = maxFound && (sysState === MEASURE_SPO2 || sysState === MEASURE_DUAL);
+      ppgGlass.classList.toggle('active-led', ppgOn);
+      ppgGlass.classList.toggle('has-finger', fingerPresent);
+
+      document.getElementById('oledStateTag').textContent = isBooting
+        ? 'STATE: BOOT'
+        : `PAGE: ${['HOME','SPO2','ECG','TEMP','SYS'][currentPage]} | ${STATE_NAMES[sysState]}`;
+      document.getElementById('oledSoundTag').textContent = soundMuted ? 'SND: MUTED' : 'SND: ON';
+    }
+
+    // -------------------------------------------------------------------------
+    // BUTTON HANDLING (REV-B: BTN1=START/STOP, BTN2=NEXT/HOME, BTN3=BACK/MUTE)
+    // -------------------------------------------------------------------------
     function handleButton(btnId, isHold) {
       const now = performance.now();
-      triggerLedFlash(40); // 40ms button tap optical flash
+      ledButtonFlashUntil = now + 40;
+      unlockAudio();
 
       if (isBooting) {
-        // Skip boot on button press: clear screen & stop buzzer (mirrors BOOT_SKIP_CHECK)
         isBooting = false;
         sndStop();
+        forceDisplayRedraw = true;
+        serialLog('[BOOT] Skipped by button press');
         return;
       }
 
-      // Button 1: START / STOP
+      const idle = (sysState === SYS_IDLE);
       if (btnId === 1) {
-        if (isHold) {
-          if (sysState !== SYS_IDLE) {
-            sysState = SYS_IDLE;
-            justCompletedPage = currentPage;
-            completeAnimTime = now;
-            sndPlay('COMPLETE');
+        if (!isHold) {
+          if (!idle) {
+            showToast("HOLD BTN1 TO STOP", 1200, now);
+            sndPlay('DENIED');
+          } else if (currentPage === PAGE_SPO2) {
+            powerSensors(MEASURE_SPO2, 30000, now);
+          } else if (currentPage === PAGE_ECG) {
+            powerSensors(MEASURE_ECG, 30000, now);
+          } else if (currentPage === PAGE_TEMP) {
+            powerSensors(MEASURE_TEMP, 5000, now);
           } else {
-            if (currentPage === PAGE_SPO2) startSimSession(MEASURE_SPO2, PAGE_SPO2, 0);
-            else if (currentPage === PAGE_ECG) startSimSession(MEASURE_DUAL, PAGE_ECG, 0);
-            else if (currentPage === PAGE_TEMP) startSimSession(MEASURE_TEMP, PAGE_TEMP, 5000);
-            else {
-              showToast("PICK A TEST: NEXT>", 1200);
-              sndPlay('DENIED');
-            }
+            showToast("PICK A TEST: NEXT>", 1200, now);
+            sndPlay('DENIED');
           }
         } else {
-          if (sysState !== SYS_IDLE) {
-            showToast("HOLD BTN1 TO STOP", 1200);
-            sndPlay('DENIED');
+          if (!idle) {
+            finishMeasurement(now, true);
+          } else if (currentPage === PAGE_SPO2) {
+            powerSensors(MEASURE_SPO2, 0, now);
+          } else if (currentPage === PAGE_ECG) {
+            powerSensors(MEASURE_DUAL, 0, now);
+          } else if (currentPage === PAGE_TEMP) {
+            powerSensors(MEASURE_TEMP, 5000, now);
           } else {
-            if (currentPage === PAGE_SPO2) startSimSession(MEASURE_SPO2, PAGE_SPO2, 30000);
-            else if (currentPage === PAGE_ECG) startSimSession(MEASURE_ECG, PAGE_ECG, 30000);
-            else if (currentPage === PAGE_TEMP) startSimSession(MEASURE_TEMP, PAGE_TEMP, 5000);
-            else {
-              showToast("PICK A TEST: NEXT>", 1200);
-              sndPlay('DENIED');
-            }
+            showToast("PICK A TEST: NEXT>", 1200, now);
+            sndPlay('DENIED');
           }
         }
+        return;
       }
 
-      // Button 2: NEXT page / HOME (PHYSICAL RIGHT BUTTON)
       if (btnId === 2) {
-        if (sysState !== SYS_IDLE) {
-          showToast("TEST RUNNING", 1200);
+        if (!idle) {
+          showToast("TEST RUNNING", 1200, now);
           sndPlay('DENIED');
           return;
         }
-        if (isHold) {
-          if (currentPage !== PAGE_HOME) {
-            currentPage = PAGE_HOME;
-            toastUntil = 0;
-            toastText = "";
-            sndPlay('HOME');
-          }
-        } else {
-          currentPage = (currentPage + 1) % 5;
-          toastUntil = 0;
-          toastText = "";
+        if (!isHold) {
+          changePage(+1, now);
           sndPlay('CLICK');
+        } else if (currentPage !== PAGE_HOME) {
+          goHome(now);
+          sndPlay('HOME');
         }
+        return;
       }
 
-      // Button 3: BACK page / MUTE (PHYSICAL LEFT BUTTON)
       if (btnId === 3) {
         if (isHold) {
-          toggleMuteState();
-        } else {
-          if (sysState !== SYS_IDLE) {
-            showToast("TEST RUNNING", 1200);
-            sndPlay('DENIED');
-            return;
-          }
-          currentPage = (currentPage - 1 + 5) % 5;
-          toastUntil = 0;
-          toastText = "";
-          sndPlay('BACK');
+          soundMuted = !soundMuted;
+          sndPlay(soundMuted ? 'MUTE' : 'UNMUTE');
+          showToast(soundMuted ? "SOUND OFF" : "SOUND ON", 1000, now);
+          syncControlLabels();
+          return;
         }
+        if (!idle) {
+          showToast("TEST RUNNING", 1200, now);
+          sndPlay('DENIED');
+          return;
+        }
+        changePage(-1, now);
+        sndPlay('BACK');
       }
     }
 
-    function toggleMuteState() {
-      soundMuted = !soundMuted;
-      sndPlay(soundMuted ? 'MUTE' : 'UNMUTE');
-      showToast(soundMuted ? "SOUND OFF" : "SOUND ON", 1000);
-      document.getElementById('btnSoundToggle').textContent =
-        soundMuted ? "🔇 Unmute Sound" : "🔊 Toggle Sound (Mute)";
-    }
-
-    // Attach hold / click detectors to buttons
     function setupHwButton(elemId, btnId) {
       const btn = document.getElementById(elemId);
-      let downTime = 0;
-      let holdTimer = null;
+      let timer = null;
       let longFired = false;
+      let pressed = false;
+
+      const cancel = () => {
+        if (!pressed) return;
+        pressed = false;
+        btn.classList.remove('active');
+        clearTimeout(timer);
+      };
 
       const onDown = (e) => {
         e.preventDefault();
-        getAudioContext();
-        downTime = performance.now();
+        if (pressed) return;
+        pressed = true;
         longFired = false;
         btn.classList.add('active');
-
-        holdTimer = setTimeout(() => {
+        timer = setTimeout(() => {
+          if (!pressed) return;
           longFired = true;
           handleButton(btnId, true);
         }, 800);
@@ -1466,107 +2621,335 @@
 
       const onUp = (e) => {
         e.preventDefault();
+        if (!pressed) return;
+        pressed = false;
         btn.classList.remove('active');
-        clearTimeout(holdTimer);
-        if (!longFired && performance.now() - downTime < 800) {
-          handleButton(btnId, false);
-        }
+        clearTimeout(timer);
+        if (!longFired) handleButton(btnId, false);
       };
 
       btn.addEventListener('mousedown', onDown);
       btn.addEventListener('mouseup', onUp);
-      btn.addEventListener('touchstart', onDown);
-      btn.addEventListener('touchend', onUp);
+      btn.addEventListener('mouseleave', cancel);
+      btn.addEventListener('touchstart', onDown, { passive: false });
+      btn.addEventListener('touchend', onUp, { passive: false });
+      btn.addEventListener('touchcancel', cancel);
     }
 
     setupHwButton('btn1', 1);
-    setupHwButton('btn2', 2); // NEXT
-    setupHwButton('btn3', 3); // BACK
+    setupHwButton('btn2', 2);
+    setupHwButton('btn3', 3);
 
-    // Keyboard Shortcuts
+    // Keyboard short + 800ms hold support (without scrolling page)
+    const keyPressTimers = new Map();
+    const keyLongFired = new Set();
+    const KEY_MAP = { 'Space': [1, 'btn1'], 'Enter': [1, 'btn1'], 'ArrowRight': [2, 'btn2'], 'KeyD': [2, 'btn2'], 'ArrowLeft': [3, 'btn3'], 'KeyA': [3, 'btn3'] };
+
     window.addEventListener('keydown', (e) => {
-      getAudioContext();
+      const m = KEY_MAP[e.code];
+      if (!m) return;
+      e.preventDefault();
       if (e.repeat) return;
-      if (e.code === 'Space' || e.code === 'Enter') {
-        document.getElementById('btn1').classList.add('active');
-        handleButton(1, false);
-      } else if (e.code === 'ArrowRight' || e.key === 'd') {
-        document.getElementById('btn2').classList.add('active');
-        handleButton(2, false);
-      } else if (e.code === 'ArrowLeft' || e.key === 'a') {
-        document.getElementById('btn3').classList.add('active');
-        handleButton(3, false);
-      }
+      const [btnId, elemId] = m;
+      document.getElementById(elemId).classList.add('active');
+      keyLongFired.delete(e.code);
+      keyPressTimers.set(e.code, setTimeout(() => {
+        keyLongFired.add(e.code);
+        handleButton(btnId, true);
+      }, 800));
     });
 
     window.addEventListener('keyup', (e) => {
-      if (e.code === 'Space' || e.code === 'Enter') document.getElementById('btn1').classList.remove('active');
-      if (e.code === 'ArrowRight' || e.key === 'd') document.getElementById('btn2').classList.remove('active');
-      if (e.code === 'ArrowLeft' || e.key === 'a') document.getElementById('btn3').classList.remove('active');
+      const m = KEY_MAP[e.code];
+      if (!m) return;
+      e.preventDefault();
+      const [btnId, elemId] = m;
+      document.getElementById(elemId).classList.remove('active');
+      clearTimeout(keyPressTimers.get(e.code));
+      keyPressTimers.delete(e.code);
+      if (!keyLongFired.has(e.code)) handleButton(btnId, false);
+      keyLongFired.delete(e.code);
     });
 
-    // Control Sliders & Toggles
-    document.getElementById('chkFinger').addEventListener('change', (e) => {
-      fingerPresent = e.target.checked;
-      sndPlay(fingerPresent ? 'FINGER_ON' : 'FINGER_OFF');
-    });
-    document.getElementById('chkEcgLeads').addEventListener('change', (e) => {
-      leadOff = !e.target.checked;
-      sndPlay(leadOff ? 'LEAD_OFF' : 'LEAD_OK');
-    });
-    document.getElementById('chkBle').addEventListener('change', (e) => {
-      deviceConnected = e.target.checked;
-      const now = performance.now();
-      lastDeviceConnectedSeen = deviceConnected;
-      bleStateChangeValid = true;
-      bleStateChangeWasConnect = deviceConnected;
-      bleStateChangeAnimTime = now;
-      triggerBleBlink(deviceConnected, now);
-      sndPlay(deviceConnected ? 'BLE_ON' : 'BLE_OFF');
-    });
+    // -------------------------------------------------------------------------
+    // MAIN RENDER LOOP
+    // -------------------------------------------------------------------------
+    function renderLoop(ms) {
+      const dt = Math.min(80, Math.max(0, ms - (renderLoop.lastMs || ms)));
+      renderLoop.lastMs = ms;
 
-    document.getElementById('rngBatt').addEventListener('input', (e) => {
-      const prevBatt = batteryPercent;
-      batteryPercent = parseInt(e.target.value, 10);
+      stepPhysiology(dt, ms);
+      updateHardwareIndicators(ms);
+
+      const bursting = isBooting || (ms < animBurstUntil);
+      const interval = realI2cCadence ? (bursting ? 50 : 250) : (bursting ? 30 : 60);
+
+      if (forceDisplayRedraw || (ms - lastDisplayFlush >= interval)) {
+        forceDisplayRedraw = false;
+        lastDisplayFlush = ms;
+        clearDisplay();
+        displayInverted = false;
+
+        if (isBooting) {
+          renderBootAnimation(ms);
+        } else {
+          switch (currentPage) {
+            case PAGE_HOME: drawPageHome(ms); break;
+            case PAGE_SPO2: drawPageSpO2(ms); break;
+            case PAGE_ECG:  drawPageECG(ms);  break;
+            case PAGE_TEMP: drawPageTemp(ms); break;
+            case PAGE_SYS:  drawPageSys();    break;
+          }
+          drawLowBatteryOverlay(ms);
+          drawPageDots();
+          drawToastOverlay(ms);
+          drawBleStateChangeOverlay(ms);
+        }
+        flushDisplay();
+      }
+
+      requestAnimationFrame(renderLoop);
+    }
+
+    // -------------------------------------------------------------------------
+    // UI PANEL WIRING & HARDWARE ARM CLICKS
+    // -------------------------------------------------------------------------
+    function syncControlLabels() {
+      const v = voltageFromBatteryPercent(batteryPercent);
       document.getElementById('valBatt').textContent = `${batteryPercent}%`;
-      if (batteryPercent < LOW_BATTERY_PCT && prevBatt >= LOW_BATTERY_PCT) sndPlay('LOW_BATT');
-    });
-    document.getElementById('rngHr').addEventListener('input', (e) => {
-      heartRate = parseInt(e.target.value);
-      document.getElementById('valHr').textContent = `${heartRate} BPM`;
-    });
-    document.getElementById('rngSpo2').addEventListener('input', (e) => {
-      spo2 = parseInt(e.target.value);
-      document.getElementById('valSpo2').textContent = `${spo2}%`;
-    });
-    document.getElementById('rngTemp').addEventListener('input', (e) => {
-      bodyTemp = parseInt(e.target.value) / 10.0;
+      document.getElementById('lblBattArm').textContent = `LiPo ${batteryPercent}% (${v.toFixed(2)}V)`;
+      document.getElementById('valHr').textContent = `${targetHr} BPM`;
+      document.getElementById('valSpo2').textContent = `${targetSpo2}%`;
       document.getElementById('valTemp').textContent = `${bodyTemp.toFixed(1)} °C`;
-    });
-    document.getElementById('rngVol').addEventListener('input', (e) => {
-      buzzerVolume = parseInt(e.target.value) / 100.0;
-      document.getElementById('valVol').textContent = `${e.target.value}%`;
-    });
+      document.getElementById('lblTempArm').textContent = `${bodyTemp.toFixed(1)}°C IR`;
+      document.getElementById('valVol').textContent = `${Math.round(buzzerVolume * 100)}%`;
 
-    document.getElementById('btnReboot').addEventListener('click', () => {
-      getAudioContext();
+      document.getElementById('lblPpgArm').textContent = fingerPresent ? 'GPIO26/27 • Tap to Lift Finger' : 'GPIO26/27 • Tap to Place Finger';
+      const ecgChip = document.getElementById('padLeadToggle');
+      ecgChip.classList.toggle('leadoff', leadOff);
+      document.getElementById('lblEcgArm').textContent = leadOff ? 'LEADS OFF' : 'LEADS OK';
+
+      document.getElementById('btnSoundToggle').textContent = soundMuted ? '🔇 Unmute Sound' : '🔊 Mute Sound';
+      document.getElementById('lblBleConn').textContent = deviceConnected ? 'LINKED' : 'ADV';
+    }
+
+    function setFinger(val) {
+      if (fingerPresent === val) return;
+      fingerPresent = val;
+      document.getElementById('chkFinger').checked = val;
+      if (sysState === MEASURE_SPO2) sndPlay(val ? 'FINGER_ON' : 'FINGER_OFF');
+      syncControlLabels();
+      forceDisplayRedraw = true;
+    }
+
+    function setLeads(attached) {
+      const nextOff = !attached;
+      if (leadOff === nextOff) return;
+      leadOff = nextOff;
+      document.getElementById('chkEcgLeads').checked = attached;
+      if (sysState === MEASURE_ECG || sysState === MEASURE_DUAL) {
+        sndPlay(leadOff ? 'LEAD_OFF' : 'LEAD_OK');
+      }
+      syncControlLabels();
+      forceDisplayRedraw = true;
+    }
+
+    function triggerBootSequence() {
+      unlockAudio();
+      sndStop();
+      sysState = SYS_IDLE;
+      currentPage = PAGE_HOME;
       isBooting = true;
       bootStartTime = performance.now();
-      sndPlay('STARTUP_SONG');
+      bootSongTriggered = false;
+      forceDisplayRedraw = true;
+      serialLog(`[BOOT] ESP32 Reset | MLX90614=${mlxFound ? 'FOUND' : 'ABSENT'} MAX30102=${maxFound ? 'FOUND' : 'ABSENT'}`);
+    }
+
+    // Tabs
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById(btn.dataset.tab).classList.add('active');
+      });
     });
 
-    document.getElementById('btnSoundToggle').addEventListener('click', toggleMuteState);
+    // Cross enclosure cutaway toggle & clickable physical arms
+    document.getElementById('btnViewMode').addEventListener('click', (e) => {
+      const ch = document.getElementById('crossChassis');
+      const closed = ch.classList.toggle('closed-shell');
+      e.currentTarget.textContent = closed ? 'Closed Shell View' : 'PCB Cutaway View';
+      e.currentTarget.classList.toggle('active', !closed);
+    });
+    document.getElementById('padFingerToggle').addEventListener('click', () => setFinger(!fingerPresent));
+    document.getElementById('padLeadToggle').addEventListener('click', () => setLeads(leadOff));
+    document.getElementById('btnAudioEnable').addEventListener('click', () => {
+      unlockAudio();
+      sndPlay('CLICK');
+    });
+    document.getElementById('btnRebootTop').addEventListener('click', triggerBootSequence);
+    document.getElementById('btnReboot').addEventListener('click', triggerBootSequence);
 
-    // Initial audio startup trigger on first user click (avoid clobbering button clicks)
-    window.addEventListener('click', function firstClick(e) {
-      getAudioContext();
-      if (isBooting && !e.target.closest('button')) {
-        sndPlay('STARTUP_SONG');
+    // Controls
+    document.getElementById('chkFinger').addEventListener('change', (e) => setFinger(e.target.checked));
+    document.getElementById('chkEcgLeads').addEventListener('change', (e) => setLeads(e.target.checked));
+    document.getElementById('chkBle').addEventListener('change', (e) => {
+      const now = performance.now();
+      deviceConnected = e.target.checked;
+      bleStateChangeAnimTime = now;
+      bleStateChangeWasConnect = deviceConnected;
+      animBurstUntil = now + ANIM_BLE_MS + 60;
+      ledBleBlinkStartTime = now;
+      ledBleBlinkPulsesLeft = deviceConnected ? 2 : 4;
+      sndPlay(deviceConnected ? 'BLE_ON' : 'BLE_OFF');
+      syncControlLabels();
+      updateBleInspector();
+      forceDisplayRedraw = true;
+      serialLog(`[BLE] ${deviceConnected ? 'Connected (MTU=247)' : 'Disconnected — advertising'}`);
+    });
+
+    document.getElementById('selEcgProfile').addEventListener('change', (e) => {
+      ecgProfile = e.target.value;
+      document.getElementById('valProfile').textContent = e.target.options[e.target.selectedIndex].text.split(' (')[0];
+      serialLog(`[SIM] ECG profile -> ${ecgProfile}`);
+    });
+    document.getElementById('rngHr').addEventListener('input', (e) => {
+      targetHr = parseInt(e.target.value, 10);
+      currentBeatPeriodSec = 60 / targetHr;
+      syncControlLabels();
+    });
+    document.getElementById('rngSpo2').addEventListener('input', (e) => {
+      targetSpo2 = parseInt(e.target.value, 10);
+      syncControlLabels();
+    });
+    document.getElementById('rngTemp').addEventListener('input', (e) => {
+      bodyTemp = parseInt(e.target.value, 10) / 10;
+      syncControlLabels();
+    });
+    document.getElementById('rngBatt').addEventListener('input', (e) => {
+      batteryPercent = parseInt(e.target.value, 10);
+      if (batteryPercent < LOW_BATTERY_PCT && sysState === SYS_IDLE) sndPlay('LOW_BATT');
+      syncControlLabels();
+      forceDisplayRedraw = true;
+    });
+    document.getElementById('rngVol').addEventListener('input', (e) => {
+      buzzerVolume = parseInt(e.target.value, 10) / 100;
+      syncControlLabels();
+    });
+
+    document.getElementById('btnSoundToggle').addEventListener('click', () => {
+      const now = performance.now();
+      soundMuted = !soundMuted;
+      sndPlay(soundMuted ? 'MUTE' : 'UNMUTE');
+      showToast(soundMuted ? "SOUND OFF" : "SOUND ON", 1000, now);
+      syncControlLabels();
+    });
+
+    document.getElementById('chkMlxFound').addEventListener('change', (e) => { mlxFound = e.target.checked; forceDisplayRedraw = true; });
+    document.getElementById('chkMaxFound').addEventListener('change', (e) => { maxFound = e.target.checked; forceDisplayRedraw = true; });
+    document.getElementById('chkBmeFound').addEventListener('change', (e) => { bmeFound = e.target.checked; forceDisplayRedraw = true; updateBleInspector(); });
+    document.getElementById('chkMpuFound').addEventListener('change', (e) => { mpuFound = e.target.checked; forceDisplayRedraw = true; updateBleInspector(); });
+    document.getElementById('chkChargerOn').addEventListener('change', (e) => {
+      chargerConnected = e.target.checked;
+      const now = performance.now();
+      if (chargerConnected && (sysState === MEASURE_ECG || sysState === MEASURE_DUAL)) {
+        powerSensors(SYS_IDLE, 0, now);
+        showToast("CHARGER UNSAFE", 1800, now);
+        sndPlay('DENIED');
+      }
+      updateBleInspector(now);
+    });
+    document.getElementById('rngBaroDelta').addEventListener('input', (e) => {
+      baroDeltaHpa = parseInt(e.target.value, 10) / 10;
+      document.getElementById('valBaroDelta').textContent = `${baroDeltaHpa.toFixed(1)} hPa`;
+      if (!bmeFound) {
+        bmeFound = true;
+        document.getElementById('chkBmeFound').checked = true;
+      }
+      updateBleInspector();
+    });
+    document.getElementById('btnSimFall').addEventListener('click', () => {
+      const now = performance.now();
+      if (!mpuFound) {
+        mpuFound = true;
+        document.getElementById('chkMpuFound').checked = true;
+      }
+      fallLatchedUntil = now + 30000;
+      showToast("FALL IMPACT (0x02)", 1500, now);
+      sndPlay('DENIED');
+      serialLog('[FALL] Simulated MPU6050 3-phase impact -> bit 0x02 latched 30s');
+      updateBleInspector(now);
+    });
+
+    if (simBus) {
+      simBus.onmessage = (ev) => {
+        if (!ev.data || ev.data.type !== 'control') return;
+        const p = ev.data.payload || [];
+        if (p.length === 0) return;
+        const now = performance.now();
+        const cmd = p[0];
+        const durSec = p.length >= 3 ? (p[1] | (p[2] << 8)) : (cmd === 4 ? 0 : (cmd === 3 ? 5 : 30));
+        if (!deviceConnected) {
+          document.getElementById('chkBle').checked = true;
+          deviceConnected = true;
+          syncControlLabels();
+        }
+        if (isBooting) isBooting = false;
+        if (cmd === 1) { currentPage = PAGE_SPO2; powerSensors(MEASURE_SPO2, durSec * 1000, now); }
+        else if (cmd === 2) { currentPage = PAGE_ECG; powerSensors(MEASURE_ECG, durSec * 1000, now); }
+        else if (cmd === 3) { currentPage = PAGE_TEMP; powerSensors(MEASURE_TEMP, durSec * 1000, now); }
+        else if (cmd === 4) { currentPage = PAGE_ECG; powerSensors(MEASURE_DUAL, durSec * 1000, now); }
+        else if (cmd === 0) { currentPage = PAGE_HOME; powerSensors(SYS_IDLE, 0, now); sndPlay('STOP'); }
+        updateBleInspector(now);
+      };
+    }
+    document.getElementById('chkLowPerfusion').addEventListener('change', (e) => { lowPerfusion = e.target.checked; forceDisplayRedraw = true; });
+    document.getElementById('chkFastPpg').addEventListener('change', (e) => { fastPpgDemo = e.target.checked; });
+    document.getElementById('chkRealI2cRate').addEventListener('change', (e) => {
+      realI2cCadence = e.target.checked;
+      document.getElementById('badgeCadence').textContent = realI2cCadence ? '4 Hz I²C OLED • LIVE' : '250 Hz DSP • LIVE';
+    });
+
+    // BLE GATT Control commands (0x01..0x04, 0x00)
+    document.querySelectorAll('.sub-btn.cmd').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const now = performance.now();
+        unlockAudio();
+        if (!deviceConnected) {
+          document.getElementById('chkBle').checked = true;
+          deviceConnected = true;
+          syncControlLabels();
+        }
+        const cmd = parseInt(btn.dataset.cmd, 10);
+        if (isBooting) isBooting = false;
+        if (cmd === 1) { currentPage = PAGE_SPO2; powerSensors(MEASURE_SPO2, 30000, now); }
+        else if (cmd === 2) { currentPage = PAGE_ECG; powerSensors(MEASURE_ECG, 30000, now); }
+        else if (cmd === 3) { currentPage = PAGE_TEMP; powerSensors(MEASURE_TEMP, 5000, now); }
+        else if (cmd === 4) { currentPage = PAGE_ECG; powerSensors(MEASURE_DUAL, 0, now); }
+        else if (cmd === 0) { currentPage = PAGE_HOME; powerSensors(SYS_IDLE, 0, now); sndPlay('STOP'); }
+        updateBleInspector();
+      });
+    });
+
+    // First click unlocks Web Audio safely without hijacking navigation
+    window.addEventListener('pointerdown', () => {
+      if (!audioUnlocked) {
+        unlockAudio();
+        if (isBooting && (performance.now() - bootStartTime) < 600) {
+          bootSongTriggered = true;
+          sndPlay('STARTUP_SONG');
+        }
       }
     }, { once: true });
 
-    // Start Main Simulation Loop
-    requestAnimationFrame(loop);
+    // Initialize
+    syncControlLabels();
+    updateBleInspector();
+    serialLog('[I2C PROBE] MLX90614: FOUND | MAX30102: FOUND | BME280: ABSENT | MPU6050: ABSENT');
+    serialLog('[UI] BTN1=GPIO12 BTN2=GPIO13 BTN3=GPIO14 | BUZZER=GPIO25 (passive)');
+    requestAnimationFrame(renderLoop);
   </script>
 </body>
 </html>

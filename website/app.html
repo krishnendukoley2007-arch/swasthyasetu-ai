@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SwasthyaSetu AI — Clinical Web Workstation &amp; 3D Hardware Studio</title>
+  <meta name="description" content="Connect ESP32 SSAI-SENSE-01 over Web Bluetooth, manipulate the interactive 3D hardware twin, inspect 250 Hz ECG/PPG waveforms, and run deterministic clinical triage.">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="clinical-app.css">
+</head>
+<body>
+  <header class="app-topbar">
+    <a href="index.html" class="brand">
+      <div class="brand-badge">SS</div>
+      <div>
+        <span class="brand-title">SwasthyaSetu AI Workstation</span>
+        <span class="brand-sub" data-i18n="subtitle">Offline-First Screening · Web Bluetooth + 3D Twin</span>
+      </div>
+    </a>
+
+    <div class="topbar-controls">
+      <select id="langSelect" class="inline-select" aria-label="Interface language">
+        <option value="en">English (EN)</option>
+        <option value="hi">हिन्दी (HI)</option>
+        <option value="bn">বাংলা (BN)</option>
+      </select>
+      <span id="provenanceBadge" class="pill pill-demo">● DEMO SIMULATION</span>
+      <span id="bleConnBadge" class="pill">BLE: DISCONNECTED</span>
+      <button id="btnBleConnect" class="btn btn-primary" type="button" data-i18n="connectEsp32">Connect ESP32</button>
+      <a href="index.html" class="btn btn-sm" data-i18n="backHome">Project Overview</a>
+    </div>
+  </header>
+
+  <div class="disclaimer-strip" data-i18n="disclaimer">
+    ⚠️ Screening &amp; triage support only — NOT a medical device or diagnosis. Demo simulation readings carry an immutable DEMO tag and can never pass as clinical measurements. Never measure ECG while charging via USB.
+  </div>
+
+  <nav class="tab-nav" aria-label="Workspace modules">
+    <button class="tab-btn active" data-tab="screening" type="button" data-i18n="tabScreening">1. Screening &amp; 3D Hardware</button>
+    <button class="tab-btn" data-tab="edgeai" type="button" data-i18n="tabAi">2. Edge AI (1D-CNN)</button>
+    <button class="tab-btn" data-tab="env" type="button" data-i18n="tabEnv">3. Heat, Air &amp; Flood</button>
+    <button class="tab-btn" data-tab="sleep" type="button" data-i18n="tabSleep">4. Overnight Sleep</button>
+    <button class="tab-btn" data-tab="records" type="button" data-i18n="tabRecords">5. Saved Records &amp; Print</button>
+  </nav>
+
+  <main class="main-shell">
+    <!-- ══════════════════════════════════════════════════════════════════
+         TAB 1: LIVE SCREENING + INTERACTIVE 3D HARDWARE TWIN
+         ══════════════════════════════════════════════════════════════════ -->
+    <section id="tab-screening" class="tab-panel active">
+      <div class="grid-screening">
+        <!-- LEFT COLUMN: 3D HARDWARE + LIVE OLED + HARDWARE CONTROLS -->
+        <div>
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">🧩 Interactive 3D Hardware Twin (SSAI-SENSE-01)</div>
+              <label style="font-size:0.75rem;color:var(--muted);display:flex;align-items:center;gap:5px;">
+                <input id="chkAutoRotate" type="checkbox"> Orbit
+              </label>
+            </div>
+
+            <div class="stage-3d-wrap" id="hw3dStage" aria-label="Interactive 3D Hardware Enclosure">
+              <div class="stage-hint">Drag / touch to rotate · Scroll / pinch to zoom · Click any PCB or Rev-B button</div>
+            </div>
+
+            <div class="toolbar-wrap">
+              <button class="btn btn-sm cam-preset" data-preset="iso" type="button">Isometric</button>
+              <button class="btn btn-sm cam-preset" data-preset="top" type="button">Top Cutaway</button>
+              <button class="btn btn-sm cam-preset" data-preset="oled" type="button">ESP32 + OLED</button>
+              <button class="btn btn-sm cam-preset" data-preset="ecg" type="button">AD8232 ECG</button>
+              <button class="btn btn-sm cam-preset" data-preset="optical" type="button">MAX30102 + USB</button>
+              <button class="btn btn-sm" id="btnToggleXray" type="button">X-Ray Shell</button>
+            </div>
+
+            <div class="range-row">
+              <div style="display:flex;justify-content:space-between;">
+                <span>Exploded Assembly View</span>
+                <span id="explodeValLbl" style="font-family:var(--mono);color:var(--cyan);">0%</span>
+              </div>
+              <input id="explodeSlider" type="range" min="0" max="100" value="0">
+            </div>
+
+            <!-- Live 128x64 OLED + Hardware Buttons -->
+            <div class="oled-hud-row">
+              <div class="oled-bezel" title="Live 128x64 SSD1306 Framebuffer mirrored on 3D hardware">
+                <canvas id="oledCanvas2D" width="128" height="64"></canvas>
+              </div>
+              <div class="hw-btn-grid">
+                <button class="btn btn-sm btn-teal" id="hwBtn1" type="button">BTN1 Start</button>
+                <button class="btn btn-sm" id="hwBtn2" type="button">BTN2 Next</button>
+                <button class="btn btn-sm" id="hwBtn3" type="button">BTN3 Back</button>
+                <button class="btn btn-sm" id="hwBtn4" type="button">Dual (BLE/Soft)</button>
+                <button class="btn btn-sm" id="hwBtnAudio" type="button">🔊 Buzzer Off</button>
+                <button class="btn btn-sm btn-danger" id="hwBtnReboot" type="button">⚡ Reboot</button>
+              </div>
+            </div>
+
+            <!-- Fault / Scenario Simulator Controls -->
+            <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px;">
+              <button class="btn btn-sm active" id="simBtnFinger" type="button">Finger: ON</button>
+              <button class="btn btn-sm active" id="simBtnLeads" type="button">ECG Leads: OK</button>
+              <button class="btn btn-sm" id="simBtnCharger" type="button">USB Charger: UNPLUGGED</button>
+              <button class="btn btn-sm" id="simBtnMlx" type="button">IR Temp: NOT FITTED</button>
+            </div>
+
+            <div class="form-grid" style="margin-top:10px;">
+              <label class="field">
+                <span>Demo Clinical Scenario</span>
+                <select id="demoScenarioSelect">
+                  <option value="nsr">Routine Normal Sinus (74 bpm · 98% SpO₂)</option>
+                  <option value="feverTachy">Fever + Tachycardia + Low SpO₂ (Sepsis Screen)</option>
+                  <option value="pvc">PVC Ectopic Beats (Rhythm Anomaly)</option>
+                  <option value="afib">Atrial Fibrillation Irregular Rhythm</option>
+                  <option value="hypoxia">Hypoxemia Alert (SpO₂ 87%)</option>
+                  <option value="mains50">50 Hz Mains Interference (Poor Contact)</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="inspector-box" id="partInspector">
+              <h4>SSD1306 0.96" OLED (128x64)</h4>
+              <div class="inspector-meta">I2C0 (Wire0) @ 0x3C · GPIO21 (SDA) / GPIO22 (SCL)</div>
+              <p style="margin-bottom:8px;color:var(--muted);">Click any module inside the 3D cross enclosure (ESP32, red AD8232, purple MAX30102, blue MLX90614, 503450 USB charger, or Rev-B tactile buttons GPIO12/13/14) to inspect pinout and trigger hardware actions.</p>
+              <button class="btn btn-sm" id="btnInspectorAction" type="button">Cycle OLED Page</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT COLUMN: ESP32 MEASUREMENT COMMANDS, GRAPHS, TRIAGE & GUIDANCE -->
+        <div>
+          <!-- Measurement Stream Bar + Live KPIs -->
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title" data-i18n="liveTelemetry">📡 Live Vitals &amp; Stream Control</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                <button class="btn btn-sm btn-teal cmd-mode" data-mode="spo2" type="button">Measure SpO₂</button>
+                <button class="btn btn-sm btn-primary cmd-mode" data-mode="ecg" type="button">Measure ECG</button>
+                <button class="btn btn-sm cmd-mode" data-mode="temp" type="button">IR Temp</button>
+                <button class="btn btn-sm cmd-mode" data-mode="dual" type="button">Dual ECG+SpO₂</button>
+                <button class="btn btn-sm btn-danger cmd-mode" data-mode="idle" type="button">Stop</button>
+                <button class="btn btn-sm" id="btnRecordRawCsv" type="button" title="Capture 250 Hz ECG + PPG dataset for model validation">⏺ Record 250 Hz CSV</button>
+              </div>
+            </div>
+
+            <div id="noiseWarningBanner" style="display:none;margin-bottom:10px;padding:8px 12px;border-radius:8px;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.45);color:#fca5a5;font-size:0.78rem;font-weight:600;">
+              ⚠️ Signal Motion / Electrode Noise Detected — Hold still and check leads or finger placement
+            </div>
+
+            <div class="vitals-row">
+              <div class="vital-tile">
+                <div class="vital-label">Heart Rate</div>
+                <div class="vital-val" id="kpiHr">—</div>
+                <div class="vital-sub" id="kpiHrSub">No active stream</div>
+              </div>
+              <div class="vital-tile">
+                <div class="vital-label">Oxygen (SpO₂)</div>
+                <div class="vital-val" id="kpiSpo2">—</div>
+                <div class="vital-sub" id="kpiSpo2Sub">MAX30102 optical</div>
+              </div>
+              <div class="vital-tile">
+                <div class="vital-label">Body Temp</div>
+                <div class="vital-val" id="kpiTemp">—</div>
+                <div class="vital-sub">MLX90614 IR</div>
+              </div>
+              <div class="vital-tile">
+                <div class="vital-label">HRV (RMSSD)</div>
+                <div class="vital-val" id="kpiRmssd">—</div>
+                <div class="vital-sub" id="kpiConcordance">Concordance: —</div>
+              </div>
+              <div class="vital-tile experimental">
+                <div class="vital-label">BP Trend <span class="pill pill-exp" style="padding:1px 6px;font-size:0.62rem;">EXPERIMENTAL</span></div>
+                <div class="vital-val" id="kpiBp" style="font-size:1.35rem;color:#c4b5fd;">—</div>
+                <div class="vital-sub" id="kpiBpSub">Enter cuff calibration below</div>
+              </div>
+            </div>
+
+            <!-- 250 Hz Lead-I ECG Waveform Canvas -->
+            <div style="margin-bottom:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;font-size:0.77rem;">
+                <strong>Lead-I ECG Oscilloscope (250 Hz)</strong>
+                <span id="ecgSqiPill" class="pill">SQI: —</span>
+              </div>
+              <canvas id="ecgLiveCanvas" class="chart-canvas tall"></canvas>
+              <div class="metrics-strip">
+                <span>QRS: <b id="metQrs">—</b></span>
+                <span>QTc (Bazett): <b id="metQtc">—</b></span>
+                <span>PR: <b id="metPr">—</b></span>
+                <span>SDNN: <b id="metSdnn">—</b></span>
+                <span>Verdict: <b id="metRhythm">Gathering Beats...</b></span>
+              </div>
+            </div>
+
+            <!-- Secondary Graphs: PPG Plethysmograph + Poincaré R-R Scatter -->
+            <div class="grid-2col">
+              <div>
+                <div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:0.75rem;">
+                  <strong>MAX30102 Optical PPG Wave</strong>
+                  <span id="ppgQualityTxt" style="color:var(--muted);">—</span>
+                </div>
+                <canvas id="ppgLiveCanvas" class="chart-canvas"></canvas>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:0.75rem;">
+                  <strong>R-R Poincaré Plot (RRₙ vs RRₙ₊₁)</strong>
+                  <span style="color:var(--muted);" id="poincareCount">0 beats</span>
+                </div>
+                <canvas id="poincareCanvas" class="chart-canvas"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <!-- Patient Context + Deterministic Triage Engine -->
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title" data-i18n="patientContext">🩺 Patient Profile, Symptoms &amp; Deterministic Triage</div>
+              <button class="btn btn-sm" id="btnSpeakCoach" type="button">🗣️ Speak Guidance</button>
+            </div>
+
+            <div class="form-grid">
+              <label class="field">
+                <span>Patient Name</span>
+                <input id="ptName" type="text" placeholder="e.g. Asha Devi" value="Walk-in Screening">
+              </label>
+              <label class="field">
+                <span>Age (Years)</span>
+                <input id="ptAge" type="number" min="0" max="120" value="42">
+              </label>
+              <label class="field">
+                <span>Sex</span>
+                <select id="ptSex">
+                  <option value="Female">Female</option>
+                  <option value="Male">Male</option>
+                  <option value="Other">Other</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Height (cm, optional)</span>
+                <input id="ptHeight" type="number" min="40" max="260" step="0.5" placeholder="e.g. 165">
+              </label>
+              <label class="field">
+                <span>Weight (kg, optional) <span id="ptBmiBadge" class="pill" style="padding:1px 6px;font-size:0.62rem;">BMI: —</span></span>
+                <input id="ptWeight" type="number" min="2" max="400" step="0.5" placeholder="e.g. 64">
+              </label>
+              <label class="field" style="grid-column:1 / -1;">
+                <span>Patient's Reported Problem / Medical History (for Clinical AI Context)</span>
+                <textarea id="ptProblems" rows="2" placeholder="Describe prior problem, medications, or reason for checkup (e.g. chest tightness since morning, diabetic on metformin)..." style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface-alt, #0f172a);color:var(--text);font:inherit;resize:vertical;"></textarea>
+              </label>
+              <label class="field">
+                <span>Ref Cuff Calib SBP / DBP (optional)</span>
+                <div style="display:flex;gap:4px;">
+                  <input id="calSys" type="number" placeholder="120" style="width:50%;">
+                  <input id="calDia" type="number" placeholder="80" style="width:50%;">
+                </div>
+              </label>
+              <label class="field">
+                <span>SpO₂ Calibration (Scale / Offset %) <span id="spo2CalibBadge" class="pill" style="padding:1px 6px;font-size:0.62rem;">Factory Curve (Uncalibrated)</span></span>
+                <div style="display:flex;gap:4px;align-items:center;">
+                  <input id="calSpo2Scale" type="number" step="0.01" min="0.85" max="1.15" value="1.00" style="width:36%;" title="Optical R-ratio scale (default 1.00)">
+                  <input id="calSpo2Offset" type="number" step="0.5" min="-10" max="10" value="0" style="width:36%;" title="SpO₂ percentage offset (default 0)">
+                  <button class="btn btn-sm" id="btnResetCalib" type="button" style="width:28%;padding:6px 4px;">Reset</button>
+                </div>
+              </label>
+            </div>
+
+            <div style="margin-top:10px;">
+              <span class="overline">Vulnerability Groups (Adjusts Clinical Thresholds)</span>
+              <div class="check-wrap">
+                <label class="check-chip"><input type="checkbox" class="vuln-chk" value="elderly"> Elderly (65+)</label>
+                <label class="check-chip"><input type="checkbox" class="vuln-chk" value="chronic"> Chronic Condition</label>
+                <label class="check-chip"><input type="checkbox" class="vuln-chk" value="pregnant"> Pregnant</label>
+                <label class="check-chip"><input type="checkbox" class="vuln-chk" value="infant"> Infant (&lt;1 yr)</label>
+                <label class="check-chip"><input type="checkbox" class="vuln-chk" value="immunocompromised"> Immunocompromised</label>
+              </div>
+            </div>
+
+            <div style="margin-top:10px;">
+              <span class="overline">Reported Symptoms &amp; Danger Signs</span>
+              <div class="check-wrap">
+                <label class="check-chip"><input type="checkbox" class="sym-chk" value="breathlessness"> Breathlessness</label>
+                <label class="check-chip"><input type="checkbox" class="sym-chk" value="cough"> Cough</label>
+                <label class="check-chip"><input type="checkbox" class="sym-chk" value="dizziness"> Dizziness</label>
+                <label class="check-chip"><input type="checkbox" class="sym-chk" value="vomiting"> Vomiting</label>
+                <label class="check-chip"><input type="checkbox" class="sym-chk" value="diarrhea"> Diarrhoea</label>
+                <label class="check-chip redflag"><input type="checkbox" class="sym-chk" value="chest pain"> Chest Pain (Red Flag)</label>
+                <label class="check-chip redflag"><input type="checkbox" class="sym-chk" value="confusion"> Confusion (Red Flag)</label>
+                <label class="check-chip redflag"><input type="checkbox" class="sym-chk" value="unable to drink"> Unable to Drink (Red Flag)</label>
+              </div>
+            </div>
+
+            <div style="margin-top:14px;" id="triageOutputWrap">
+              <div class="triage-card GREEN" id="triageBanner">
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                  <div>
+                    <strong id="triageBandText" style="font-size:1.05rem;">🟢 ROUTINE — Normal</strong>
+                    <div id="triageActionText" style="font-size:0.82rem;margin-top:2px;">Start a measurement or review live values.</div>
+                  </div>
+                  <div style="text-align:right;">
+                    <div id="triageScoreText" style="font-family:var(--mono);font-size:1.3rem;font-weight:800;">0 / 100</div>
+                    <span class="pill pill-demo" id="triageProvLbl">DEMO ONLY</span>
+                  </div>
+                </div>
+                <div class="rule-list" id="triageRulesList"></div>
+              </div>
+            </div>
+
+            <div style="margin-top:12px;">
+              <span class="overline">Offline WHO / ICMR Plain-Language Reference (BM25 Corpus)</span>
+              <div class="rule-list" id="guidelineCards"></div>
+            </div>
+
+            <div style="margin-top:14px;padding:12px;border-radius:10px;border:1px solid var(--border);background:rgba(15,23,42,0.45);">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                <span class="overline" style="margin:0;">Clinical AI Assistant (Grounded Offline Analysis)</span>
+                <span id="aiContextPill" class="pill" style="font-size:0.66rem;">Context: Vitals + Profile Ready</span>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <input id="aiChatQuestion" type="text" placeholder="Ask what the vitals, ECG, BP, BMI &amp; problem could mean..." style="flex:1;min-width:210px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:#0f172a;color:var(--text);font:inherit;">
+                <button class="btn btn-sm btn-teal" id="btnAskClinicalAi" type="button">Analyze &amp; Answer</button>
+              </div>
+              <div id="aiChatAnswer" class="rule-item" style="margin-top:8px;white-space:pre-line;display:none;"></div>
+            </div>
+
+            <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-primary" id="btnSaveScreening" type="button" data-i18n="saveRecord">Save Screening Record (English Schema)</button>
+              <button class="btn" id="btnSnapshotVitals" type="button">Use Current Live Vitals in Triage</button>
+              <span id="saveMsg" style="font-size:0.8rem;color:var(--teal);align-self:center;"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         TAB 2: EDGE AI 1D-CNN AUTOENCODER (ADVISORY ONLY — MANDATE 2.5)
+         ══════════════════════════════════════════════════════════════════ -->
+    <section id="tab-edgeai" class="tab-panel">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">🧠 On-Device 1D-CNN Autoencoder — Rhythm Pattern Anomaly Check</div>
+          <span class="pill pill-exp">MANDATE 2.5 · ADVISORY ONLY (NEVER CHANGES TRIAGE BAND)</span>
+        </div>
+        <p style="font-size:0.84rem;color:var(--muted);margin-bottom:12px;">
+          Runs the exact 119-parameter PyTorch <code>Conv1D -> ConvTranspose1D</code> weights from <code>lib/core/services/edge_ai_service.dart</code> directly in your browser. High reconstruction MSE flags atypical beat morphology for human review without altering deterministic rule triage.
+        </p>
+
+        <div class="toolbar-wrap" style="margin-bottom:14px;">
+          <button class="btn btn-sm btn-primary ai-bench" data-profile="live" type="button">Analyze Live ECG Window</button>
+          <button class="btn btn-sm ai-bench" data-profile="nsr" type="button">Benchmark: Sinus Baseline (NSR)</button>
+          <button class="btn btn-sm ai-bench" data-profile="pvc" type="button">Benchmark: PVC Ectopic</button>
+          <button class="btn btn-sm ai-bench" data-profile="afib" type="button">Benchmark: AFib Ripple</button>
+        </div>
+
+        <div class="grid-3col" style="margin-bottom:14px;">
+          <div class="vital-tile">
+            <div class="vital-label">Reconstruction MSE</div>
+            <div class="vital-val" id="aiMseVal">—</div>
+            <div class="vital-sub">Threshold: 0.0350 · MIT-BIH ROC-AUC 0.886</div>
+          </div>
+          <div class="vital-tile">
+            <div class="vital-label">Pattern Status</div>
+            <div class="vital-val" id="aiStatusVal" style="font-size:1.15rem;">—</div>
+            <div class="vital-sub" id="aiAdvisoryTxt">Select benchmark or capture ECG</div>
+          </div>
+          <div class="vital-tile">
+            <div class="vital-label">Compute Latency</div>
+            <div class="vital-val" id="aiLatencyVal">—</div>
+            <div class="vital-sub">128-sample beat @ 250 Hz</div>
+          </div>
+        </div>
+
+        <div class="grid-2col">
+          <div>
+            <strong style="font-size:0.8rem;display:block;margin-bottom:6px;">Normalized Input ECG (Cyan) vs 1D-CNN Reconstruction (Amber Dashed)</strong>
+            <canvas id="aiReconCanvas" class="chart-canvas tall"></canvas>
+          </div>
+          <div>
+            <strong style="font-size:0.8rem;display:block;margin-bottom:6px;">Per-Sample Squared Residual Error (Coral = Morphological Divergence)</strong>
+            <canvas id="aiResidualCanvas" class="chart-canvas tall"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         TAB 3: ENVIRONMENT GUARDIANS (HEAT PSI, AIR CDI, FLOOD PLAYBOOK)
+         ══════════════════════════════════════════════════════════════════ -->
+    <section id="tab-env" class="tab-panel">
+      <div class="grid-2col">
+        <!-- HEAT GUARDIAN & MORAN PSI -->
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">☀️ Heat Guardian &amp; Moran PSI Strain Engine</div>
+            <span id="psiBadge" class="pill pill-live">PSI: LOW</span>
+          </div>
+          <div class="form-grid">
+            <label class="field"><span>Ambient Heat Index (°C)</span><input id="envHeatC" type="number" step="0.5" value="39.5"></label>
+            <label class="field"><span>Core / Skin Temp (°C)</span><input id="envCoreC" type="number" step="0.1" value="37.4"></label>
+            <label class="field"><span>Resting Baseline HR</span><input id="envBaseHr" type="number" value="72"></label>
+          </div>
+          <div style="margin-top:12px;">
+            <div style="display:flex;justify-content:space-between;font-size:0.85rem;margin-bottom:6px;">
+              <span>Moran Physiological Strain Index (0 – 10)</span>
+              <strong id="psiScoreLbl" style="font-family:var(--mono);">2.1 / 10</strong>
+            </div>
+            <div style="height:12px;border-radius:99px;background:#0a1020;overflow:hidden;border:1px solid var(--border);">
+              <div id="psiBarFill" style="height:100%;width:21%;background:var(--teal);transition:all 0.25s;"></div>
+            </div>
+            <p id="psiDescTxt" style="font-size:0.8rem;color:var(--muted);margin-top:8px;"></p>
+            <div style="display:flex;align-items:center;gap:10px;margin-top:10px;">
+              <button class="btn btn-sm btn-primary" id="btnHydrationTimer" type="button">Start 15-min Hydration Timer</button>
+              <span id="hydrationClock" style="font-family:var(--mono);font-size:0.85rem;color:var(--cyan);">15:00</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- AIR GUARDIAN & PURSED-LIP BREATHING METRONOME -->
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">🌫️ Air Guardian (CDI) &amp; Pursed-Lip PEEP Coach</div>
+            <span id="cdiBadge" class="pill pill-demo">CDI: 1.8</span>
+          </div>
+          <div class="form-grid">
+            <label class="field"><span>Ambient NAQI (0–500)</span><input id="envAqi" type="number" value="185"></label>
+            <label class="field"><span>Resp Rate (breaths/min)</span><input id="envRespRate" type="number" value="18"></label>
+          </div>
+          <p id="cdiGuidance" style="font-size:0.8rem;color:var(--muted);margin:10px 0;"></p>
+          <div class="breath-ring-wrap">
+            <div class="breath-circle" id="breathCircle">READY<br><span style="font-size:0.7rem;font-weight:500;">4s In / 6s Out</span></div>
+            <div style="margin-top:12px;display:flex;gap:8px;align-items:center;">
+              <button class="btn btn-sm btn-teal" id="btnBreathToggle" type="button">Start Pursed-Lip Coach</button>
+              <span id="breathCycles" style="font-size:0.78rem;color:var(--muted);">Cycles: 0</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- FLOOD, CYCLONE & DISASTER PLAYBOOK -->
+      <div class="card" style="margin-top:16px;">
+        <div class="card-head">
+          <div class="card-title">🌊 Flood, Barometric Squall &amp; Disaster Survival Playbook</div>
+          <span id="disasterImdBadge" class="pill pill-live">IMD: GREEN</span>
+        </div>
+        <div class="form-grid" style="margin-bottom:12px;">
+          <label class="field"><span>Rainfall (mm)</span><input id="envRainMm" type="number" step="1" value="0"></label>
+          <label class="field"><span>Wind Speed (km/h)</span><input id="envWindKmh" type="number" step="1" value="14"></label>
+          <label class="field"><span>BME280 Pressure Δ (hPa/3h)</span><input id="envBaroDelta" type="number" step="0.5" value="0.0"></label>
+        </div>
+        <div id="disasterAlertsContainer" class="rule-list"></div>
+        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;font-size:0.78rem;">
+          <span class="pill">🚑 Ambulance: 108</span>
+          <span class="pill">🆘 National Emergency: 112</span>
+          <span class="pill">🌊 Disaster Helpline: 1070</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         TAB 4: OVERNIGHT SLEEP APNEA & NOCTURNAL DIPPING ENGINE
+         ══════════════════════════════════════════════════════════════════ -->
+    <section id="tab-sleep" class="tab-panel">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">🌙 Overnight Sleep Recovery &amp; Nocturnal SpO₂ Dip Analysis</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <select id="sleepProfileSelect" class="inline-select">
+              <option value="normal">Healthy Nocturnal Dipper (10–20%)</option>
+              <option value="apnea">Suspected Sleep Apnea (Recurring &ge;3% Desaturations)</option>
+              <option value="nondipper">Autonomic Non-Dipper (&lt;10% HR Dip)</option>
+            </select>
+            <button class="btn btn-sm btn-primary" id="btnExportSleepCsv" type="button">Export Sleep CSV</button>
+          </div>
+        </div>
+
+        <div class="grid-3col" style="margin-bottom:12px;">
+          <div class="vital-tile">
+            <div class="vital-label">Nocturnal HR Dip</div>
+            <div class="vital-val" id="sleepDipVal">—</div>
+            <div class="vital-sub" id="sleepDipCat">—</div>
+          </div>
+          <div class="vital-tile">
+            <div class="vital-label">ODI (Events / hr)</div>
+            <div class="vital-val" id="sleepOdiVal">—</div>
+            <div class="vital-sub" id="sleepOdiSev">—</div>
+          </div>
+          <div class="vital-tile">
+            <div class="vital-label">Lowest SpO₂ / Hypoxia</div>
+            <div class="vital-val" id="sleepLowestSpo2">—</div>
+            <div class="vital-sub" id="sleepHypoxiaMins">—</div>
+          </div>
+        </div>
+
+        <canvas id="sleepChartCanvas" class="chart-canvas tall"></canvas>
+        <p id="sleepVerdictTxt" style="margin-top:10px;font-size:0.84rem;color:var(--cyan);font-weight:600;"></p>
+        <div class="rule-list" id="sleepEventsList"></div>
+      </div>
+    </section>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         TAB 5: SAVED SCREENINGS & PRINTABLE CLINICAL REPORT
+         ══════════════════════════════════════════════════════════════════ -->
+    <section id="tab-records" class="tab-panel">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">📋 Saved Screenings &amp; English Export Archive</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-sm" id="btnExportAllJson" type="button">Export JSON</button>
+            <button class="btn btn-sm" id="btnExportAllCsv" type="button">Export CSV</button>
+            <button class="btn btn-sm btn-primary" id="btnPrintReport" type="button">🖨️ Print Clinical Report</button>
+            <button class="btn btn-sm btn-danger" id="btnClearRecords" type="button">Clear Local</button>
+          </div>
+        </div>
+        <p style="font-size:0.78rem;color:var(--muted);margin-bottom:12px;">
+          Records are always saved under a single English vocabulary (`GREEN`/`YELLOW`/`RED`) regardless of UI language, with immutable `isDemo` provenance (`DEMO` records are never promoted to measured).
+        </p>
+        <div id="savedRecordsList" class="record-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="risk-engine.js"></script>
+  <script src="corpus.js"></script>
+  <script src="clinical-engine.js"></script>
+  <script src="oled-twin.js"></script>
+  <script src="ble-client.js"></script>
+  <script src="hardware3d.js"></script>
+  <script src="clinical-app.js"></script>
+</body>
+</html>
