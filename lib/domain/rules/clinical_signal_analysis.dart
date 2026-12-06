@@ -3,16 +3,22 @@ import 'dart:math' as math;
 /// Morphological parameters extracted from raw 250 Hz Lead I ECG samples.
 class SignalMorphology {
   final int sqi;
+  final double kurtosis;
+  final bool hasSignal;
   final int? qrsWidthMs;
   final int? qtcMs;
   final int? prMs;
 
   const SignalMorphology({
     required this.sqi,
+    this.kurtosis = 0,
+    this.hasSignal = false,
     this.qrsWidthMs,
     this.qtcMs,
     this.prMs,
   });
+
+  bool get hasNoiseWarning => hasSignal && sqi < 55;
 
   static const SignalMorphology empty = SignalMorphology(sqi: 0);
 }
@@ -97,24 +103,58 @@ class ClinicalSignalAnalysis {
   }) {
     if (samples.length < 100) return SignalMorphology.empty;
 
-    // 1. Calculate Signal Quality Index (SQI) from baseline noise variance
-    final scanLen = math.min(200, samples.length);
-    double baselineDiffSum = 0;
-    for (int i = 1; i < scanLen; i++) {
-      baselineDiffSum += (samples[i] - samples[i - 1]).abs();
+    // 1. Calculate Signal Quality Index (SQI) from jitter + variance + kurtosis
+    final scanLen = math.min(250, samples.length);
+    final offset = samples.length - scanLen;
+    double mean = 0;
+    for (int i = 0; i < scanLen; i++) {
+      mean += samples[offset + i];
     }
+    mean /= scanLen;
+
+    double m2 = 0;
+    double m4 = 0;
+    double baselineDiffSum = 0;
+    for (int i = 0; i < scanLen; i++) {
+      final d = samples[offset + i] - mean;
+      final d2 = d * d;
+      m2 += d2;
+      m4 += d2 * d2;
+      if (i > 0) {
+        baselineDiffSum += (samples[offset + i] - samples[offset + i - 1])
+            .abs();
+      }
+    }
+    final variance = m2 / scanLen;
     final avgJitter = baselineDiffSum / scanLen;
-    final sqi = (100 - (avgJitter * 0.4)).round().clamp(40, 100);
+    final kurtosis = variance > 1.0
+        ? (m4 / scanLen) / (variance * variance)
+        : 0.0;
 
-    // 2. Extract QRS Complex Duration from most recent peak in trailing window
+    var sqi = 0;
+    if (variance >= 25.0) {
+      sqi = (100 - (avgJitter * 0.4)).round().clamp(20, 100);
+      // Clean QRS morphology has sharp peaks (kurtosis >> 3.1).
+      // Motion shake / uniform / Gaussian / 50 Hz interference sits below 3.1.
+      if (kurtosis < 3.1) {
+        sqi = math.max(0, sqi - 35);
+      }
+    }
+
+    // 2. Extract QRS Complex Duration, P-wave PR, and T-wave QTc from the most
+    // recent beat in the trailing window using robust isoelectric baseline (median
+    // avoids upward skew from tall positive R-waves).
+    final winStart = math.max(0, samples.length - 220);
+    final winEnd = math.max(0, samples.length - 20);
+    final baselineSamples = samples.sublist(winStart)..sort();
+    final winMean = baselineSamples[baselineSamples.length ~/ 2].toDouble();
+
     int peakIdx = -1;
-    int maxPeak = 120;
-    final searchStart = math.max(0, samples.length - 150);
-    final searchEnd = math.max(0, samples.length - 20);
-
-    for (int i = searchStart; i < searchEnd; i++) {
-      if (samples[i] > maxPeak) {
-        maxPeak = samples[i];
+    double bestAbsDev = 80.0;
+    for (int i = winStart; i < winEnd; i++) {
+      final dev = (samples[i] - winMean).abs();
+      if (dev > bestAbsDev) {
+        bestAbsDev = dev;
         peakIdx = i;
       }
     }
@@ -124,15 +164,18 @@ class ClinicalSignalAnalysis {
     int? prMs;
 
     if (peakIdx > 20 && peakIdx < samples.length - 20) {
-      final threshold = maxPeak * 0.3;
+      final peakSigned = samples[peakIdx] - winMean;
+      final qrsThreshold = peakSigned.abs() * 0.18;
       int left = peakIdx;
       int right = peakIdx;
-      while (left > peakIdx - 30 && left > 0 && samples[left] > threshold) {
+      while (left > peakIdx - 30 &&
+          left > 0 &&
+          (samples[left] - winMean).abs() > qrsThreshold) {
         left--;
       }
       while (right < peakIdx + 30 &&
           right < samples.length - 1 &&
-          samples[right] > threshold) {
+          (samples[right] - winMean).abs() > qrsThreshold) {
         right++;
       }
       final qrsSamples = right - left;
@@ -141,19 +184,83 @@ class ClinicalSignalAnalysis {
         qrsMs = calculatedQrs;
       }
 
-      // 3. Bazett's QTc and PR intervals
-      final rr =
-          (currentRrMs != null && currentRrMs >= 350 && currentRrMs <= 1800)
-          ? currentRrMs
-          : 780;
-      final rrSec = rr / 1000.0;
-      final qtMs = (390 * math.pow(rrSec, 0.4)).round();
-      qtcMs = (qtMs / math.sqrt(rrSec)).round();
-      prMs = (160 * math.sqrt(rrSec)).round().clamp(120, 200);
+      // 3. Honest P-wave localization (no RR-only fabrication).
+      // Look 220 ms..30 ms prior to QRS onset for a distinct low-amplitude wave.
+      final pWinStart = math.max(0, left - (0.22 * sampleRateHz).round());
+      final pWinEnd = math.max(0, left - (0.03 * sampleRateHz).round());
+      if (pWinEnd - pWinStart >= 4) {
+        int pPeakIdx = -1;
+        double pPeakAmp = 0;
+        for (int i = pWinStart; i < pWinEnd; i++) {
+          final dev = samples[i] - winMean;
+          if (dev > pPeakAmp) {
+            pPeakAmp = dev;
+            pPeakIdx = i;
+          }
+        }
+        final minPAmp = math.max(bestAbsDev * 0.06, 20.0);
+        final maxPAmp = bestAbsDev * 0.45;
+        if (pPeakIdx > pWinStart &&
+            pPeakAmp >= minPAmp &&
+            pPeakAmp <= maxPAmp) {
+          int pOnset = pPeakIdx;
+          while (pOnset > pWinStart &&
+              (samples[pOnset] - winMean) > pPeakAmp * 0.25) {
+            pOnset--;
+          }
+          final measuredPr = (((left - pOnset) / sampleRateHz) * 1000).round();
+          if (measuredPr >= 80 && measuredPr <= 260) {
+            prMs = measuredPr;
+          }
+        }
+      }
+
+      // 4. Honest T-wave localization & Bazett QTc (only when both T-wave
+      // offset and measured RR interval are present; otherwise null / '—').
+      final tWinStart = math.min(
+        samples.length - 1,
+        right + (0.04 * sampleRateHz).round(),
+      );
+      final tWinEnd = math.min(
+        samples.length,
+        right + (0.38 * sampleRateHz).round(),
+      );
+      if (currentRrMs != null &&
+          currentRrMs >= 350 &&
+          currentRrMs <= 1800 &&
+          tWinEnd - tWinStart >= 6) {
+        int tPeakIdx = -1;
+        double tPeakAmp = 0;
+        for (int i = tWinStart; i < tWinEnd; i++) {
+          final dev = (samples[i] - winMean).abs();
+          if (dev > tPeakAmp) {
+            tPeakAmp = dev;
+            tPeakIdx = i;
+          }
+        }
+        final minTAmp = math.max(bestAbsDev * 0.08, 25.0);
+        final maxTAmp = bestAbsDev * 0.65;
+        if (tPeakIdx >= tWinStart &&
+            tPeakAmp >= minTAmp &&
+            tPeakAmp <= maxTAmp) {
+          int tEnd = tPeakIdx;
+          while (tEnd < tWinEnd - 1 &&
+              (samples[tEnd] - winMean).abs() > tPeakAmp * 0.20) {
+            tEnd++;
+          }
+          final qtMs = (((tEnd - left) / sampleRateHz) * 1000).round();
+          if (qtMs >= 200 && qtMs <= 600) {
+            final rrSec = currentRrMs / 1000.0;
+            qtcMs = (qtMs / math.sqrt(rrSec)).round().clamp(280, 650);
+          }
+        }
+      }
     }
 
     return SignalMorphology(
       sqi: sqi,
+      kurtosis: double.parse(kurtosis.toStringAsFixed(2)),
+      hasSignal: true,
       qrsWidthMs: qrsMs,
       qtcMs: qtcMs,
       prMs: prMs,
@@ -217,6 +324,11 @@ class ClinicalSignalAnalysis {
     String severity;
     String finding;
 
+    final rrRange = validRrs.reduce(math.max) - validRrs.reduce(math.min);
+    final isIrregularRhythm =
+        (rmssd > 80 && pnn50 > 40 && rrRange >= 160) ||
+        (rmssd > 80 && pnn50 > 40 && pauseEvents.length > 2);
+
     if (divergence > 18 && meanHr > 105 && meanPpg <= 95) {
       rhythm = 'Motion Artifact / False Tachycardia';
       confidence = 92.5;
@@ -225,6 +337,13 @@ class ClinicalSignalAnalysis {
           'Electrical ECG registered elevated rate ($meanHr BPM), but Optical PPG '
           'pulse rate was steady at $meanPpg BPM (Delta = $divergence BPM). Indicates '
           'electrode baseline noise or tremor rather than true physiological tachycardia.';
+    } else if (isIrregularRhythm) {
+      rhythm = 'Irregular Rhythm / AFib Suspect';
+      confidence = 88.0;
+      severity = 'err';
+      finding =
+          'Elevated beat-to-beat variability (RMSSD: ${rmssd}ms, pNN50: $pnn50%, '
+          'Mean HR: $meanHr BPM). Recommend clinical 12-lead ECG.';
     } else if (meanHr > 100) {
       rhythm = 'Sinus Tachycardia';
       confidence = meanPpg > 95 ? 96.0 : 88.0;
@@ -239,13 +358,6 @@ class ClinicalSignalAnalysis {
       finding =
           'Resting rate is $meanHr BPM. Typical in athletic conditioning, '
           'deep relaxation, or young resting physiology.';
-    } else if (rmssd > 80 && pnn50 > 40 && pauseEvents.length > 2) {
-      rhythm = 'Irregular Rhythm / AFib Suspect';
-      confidence = 88.0;
-      severity = 'err';
-      finding =
-          'Elevated beat-to-beat variability (RMSSD: ${rmssd}ms, pNN50: $pnn50%). '
-          'Recommend clinical 12-lead ECG.';
     } else if (pauseEvents.isNotEmpty) {
       rhythm = 'Normal Sinus + Isolated Pauses';
       confidence = 94.6;
@@ -306,13 +418,13 @@ class ClinicalSignalAnalysis {
     final hrDenominator = math.max(30, 180 - restingBaselineHr);
     final hrStrain = ((deltaHr / hrDenominator) * 5.0).clamp(0.0, 5.0);
 
-    // Autonomic HRV suppression modifier
+    // Autonomic HRV suppression modifier (0 when RMSSD was not measured)
     final hrvStrain = rmssdMs != null
         ? (((55.0 - math.min(55.0, rmssdMs.toDouble())) / 45.0) * 2.5).clamp(
             0.0,
             2.5,
           )
-        : 0.5;
+        : 0.0;
 
     // Environmental heat stress modifier
     final ambientPenalty = (ambientTempC != null && ambientTempC > 38.0)
@@ -358,5 +470,42 @@ class ClinicalSignalAnalysis {
         loadDescription: 'Severe Thermal Overload — Stop Activity Immediately',
       );
     }
+  }
+
+  /// Whether a wire status `dualConcordanceCode` indicates electrode/optical motion noise.
+  /// Matches firmware `DualRateConcordance`: 2 = ELECTRICAL_NOISE, 3 = OPTICAL_NOISE.
+  static bool isDualMotionNoiseCode(int code) => code == 2 || code == 3;
+
+  /// Applies optional paired-oximeter linear SpO2 calibration (`raw * scale + offset`).
+  /// Defaults (`scale = 1.0`, `offset = 0.0`) preserve the factory Maxim curve unmodified.
+  static int calibrateSpo2(
+    int rawSpo2, {
+    double scale = 1.0,
+    double offset = 0.0,
+  }) {
+    if (rawSpo2 < 50 || rawSpo2 > 100) return 0;
+    final s = scale.isFinite && scale > 0.5 && scale < 1.5 ? scale : 1.0;
+    final o = offset.isFinite && offset >= -15.0 && offset <= 15.0
+        ? offset
+        : 0.0;
+    return (rawSpo2 * s + o).round().clamp(50, 100);
+  }
+
+  /// Formats recorded 250 Hz ECG samples into a dataset-ready CSV compatible with
+  /// `tools/train_ecg_autoencoder.py --fine-tune-csv`.
+  static String formatRawEcgCsv(
+    List<int> samples, {
+    int sampleRateHz = 250,
+    bool isDemo = true,
+  }) {
+    final buf = StringBuffer(
+      'sample_idx,timestamp_ms,ecg_filtered,sample_rate_hz,is_demo\n',
+    );
+    final stepMs = (1000.0 / sampleRateHz);
+    for (int i = 0; i < samples.length; i++) {
+      final tMs = (i * stepMs).round();
+      buf.writeln('$i,$tMs,${samples[i]},$sampleRateHz,$isDemo');
+    }
+    return buf.toString();
   }
 }

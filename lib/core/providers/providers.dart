@@ -26,6 +26,7 @@ import 'package:swasthyasetu_ai/data/repositories/settings_repository.dart';
 import 'package:swasthyasetu_ai/domain/models/audience.dart';
 import 'package:swasthyasetu_ai/domain/models/patient.dart';
 import 'package:swasthyasetu_ai/domain/models/vulnerability_persona.dart';
+import 'package:swasthyasetu_ai/domain/simulator/virtual_hardware_board.dart';
 
 /// The single dependency-injection surface for the app. Everything stateful
 /// hangs off `databaseProvider`, so a test can override that one provider with
@@ -279,6 +280,16 @@ class SettingsController extends StateNotifier<AppSettingsSnapshot> {
       bpCalibrationAt: now,
     );
     await _repo.saveBpCalibration(systolic, diastolic);
+  }
+
+  Future<void> saveSpo2Calibration(double scale, double offset) async {
+    final safeScale = scale.clamp(0.85, 1.15).toDouble();
+    final safeOffset = offset.clamp(-10.0, 10.0).toDouble();
+    state = state.copyWith(
+      spo2CalibrationScale: safeScale,
+      spo2CalibrationOffset: safeOffset,
+    );
+    await _repo.saveSpo2Calibration(safeScale, safeOffset);
   }
 }
 
@@ -665,3 +676,20 @@ final wearableSnapshotProvider = StreamProvider<WearableSnapshot>((ref) {
   final service = ref.watch(wearableServiceProvider);
   return service.states;
 });
+
+/// Explicit simulated hardware emulator (strictly `isDemo: true`).
+final virtualHardwareBoardProvider = Provider<VirtualHardwareBoard>((ref) {
+  final board = VirtualHardwareBoard();
+  ref.onDispose(board.dispose);
+  return board;
+});
+
+final virtualHardwareSnapshotProvider = StreamProvider<VirtualHardwareSnapshot>(
+  (ref) {
+    final board = ref.watch(virtualHardwareBoardProvider);
+    return board.snapshots;
+  },
+);
+
+/// True only when the worker explicitly launches Virtual Hardware Console mode.
+final virtualHardwareActiveProvider = StateProvider<bool>((ref) => false);

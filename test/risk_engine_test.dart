@@ -320,10 +320,27 @@ void main() {
       },
     );
 
-    test('irregular rhythm fires on good signal with no R-peak lock', () {
-      final a = assess(healthy(ecgQuality: 0.9, rPeak: false));
-      expect(fired(a, RuleId.ecgIrregular), isTrue);
-    });
+    test(
+      'steady telemetry tick between R-peaks does not falsely fire irregular rhythm',
+      () {
+        final a = assess(
+          healthy(ecgQuality: 0.9, rPeak: false, rrInterval: 800),
+        );
+        expect(fired(a, RuleId.ecgIrregular), isFalse);
+      },
+    );
+
+    test(
+      'irregular rhythm fires when beat-to-beat RR intervals are inconsistent',
+      () {
+        final a = RiskEngine.assess(
+          sample: healthy(ecgQuality: 0.9, rPeak: true, rrInterval: 760),
+          symptoms: const [],
+          rrIntervals: const [620, 960, 580, 1020, 640, 940],
+        );
+        expect(fired(a, RuleId.ecgIrregular), isTrue);
+      },
+    );
 
     test('no ECG attempted fires nothing', () {
       final ids = assess(healthy(ecgQuality: 0, rPeak: false)).ruleIds;

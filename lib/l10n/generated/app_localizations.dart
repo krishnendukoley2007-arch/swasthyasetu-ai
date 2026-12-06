@@ -1774,6 +1774,12 @@ abstract class AppLocalizations {
   /// **'Testing.'**
   String get settingsTesting;
 
+  /// No description provided for @settingsTestKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Test key'**
+  String get settingsTestKey;
+
   /// No description provided for @settingsCancelWindowBody2.
   ///
   /// In en, this message translates to:
@@ -1941,6 +1947,312 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{months} months ago'**
   String settingsMonthsAgo(int months);
+
+  /// No description provided for @virtualHwConsoleTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Virtual ESP32 Hardware'**
+  String get virtualHwConsoleTitle;
+
+  /// No description provided for @virtualHwEmulatorButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Virtual ESP32 Hardware Emulator'**
+  String get virtualHwEmulatorButton;
+
+  /// No description provided for @virtualHwConsoleButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Virtual ESP32 Hardware Console'**
+  String get virtualHwConsoleButton;
+
+  /// No description provided for @virtualHwBannerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'VIRTUAL HARDWARE — DEMO ONLY'**
+  String get virtualHwBannerTitle;
+
+  /// No description provided for @virtualHwBannerBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Streams real 20-byte telemetry/ECG and 16-byte status packets through the protocol parser. Every sample stays tagged isDemo=true and isolated from clinical statistics.'**
+  String get virtualHwBannerBody;
+
+  /// No description provided for @virtualHwEnableToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable Virtual ESP32 Link'**
+  String get virtualHwEnableToggle;
+
+  /// No description provided for @virtualHwPausedSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Paused — toggle on to drive live screening without hardware'**
+  String get virtualHwPausedSubtitle;
+
+  /// No description provided for @virtualHwActiveSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Mode: {mode} | Tx: {tx} | ECG Seq: {seq}'**
+  String virtualHwActiveSubtitle(String mode, int tx, int seq);
+
+  /// No description provided for @virtualHwOpenScreening.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Screening with Virtual Board'**
+  String get virtualHwOpenScreening;
+
+  /// No description provided for @virtualHwScenarioHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Clinical Scenario & Signal Profile'**
+  String get virtualHwScenarioHeading;
+
+  /// No description provided for @virtualHwScenarioLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Patient Scenario'**
+  String get virtualHwScenarioLabel;
+
+  /// No description provided for @virtualHwEcgProfileLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'ECG Signal / Noise Profile'**
+  String get virtualHwEcgProfileLabel;
+
+  /// No description provided for @virtualHwCommandHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Firmware Command & Fault Injection'**
+  String get virtualHwCommandHeading;
+
+  /// No description provided for @virtualHwCmdEcg.
+  ///
+  /// In en, this message translates to:
+  /// **'0x02 ECG'**
+  String get virtualHwCmdEcg;
+
+  /// No description provided for @virtualHwCmdSpo2.
+  ///
+  /// In en, this message translates to:
+  /// **'0x01 SpO2'**
+  String get virtualHwCmdSpo2;
+
+  /// No description provided for @virtualHwCmdDual.
+  ///
+  /// In en, this message translates to:
+  /// **'0x04 Dual'**
+  String get virtualHwCmdDual;
+
+  /// No description provided for @virtualHwCmdIdle.
+  ///
+  /// In en, this message translates to:
+  /// **'0x00 Idle'**
+  String get virtualHwCmdIdle;
+
+  /// No description provided for @virtualHwFaultLeadOff.
+  ///
+  /// In en, this message translates to:
+  /// **'AD8232 Lead-Off Fault'**
+  String get virtualHwFaultLeadOff;
+
+  /// No description provided for @virtualHwFaultFingerOff.
+  ///
+  /// In en, this message translates to:
+  /// **'MAX30102 Finger-Off'**
+  String get virtualHwFaultFingerOff;
+
+  /// No description provided for @virtualHwFaultLowPerf.
+  ///
+  /// In en, this message translates to:
+  /// **'Low Optical Perfusion (PI < 0.1%)'**
+  String get virtualHwFaultLowPerf;
+
+  /// No description provided for @virtualHwFaultCharger.
+  ///
+  /// In en, this message translates to:
+  /// **'TP4056 Charger Connected (Blocks ECG)'**
+  String get virtualHwFaultCharger;
+
+  /// No description provided for @virtualHwTriggerFall.
+  ///
+  /// In en, this message translates to:
+  /// **'Trigger Fall (0x02)'**
+  String get virtualHwTriggerFall;
+
+  /// No description provided for @virtualHwTriggerStorm.
+  ///
+  /// In en, this message translates to:
+  /// **'Storm -4.2 hPa'**
+  String get virtualHwTriggerStorm;
+
+  /// No description provided for @virtualHwDropFrames.
+  ///
+  /// In en, this message translates to:
+  /// **'Drop 2 ECG Frames'**
+  String get virtualHwDropFrames;
+
+  /// No description provided for @virtualHwLastEvent.
+  ///
+  /// In en, this message translates to:
+  /// **'Last event: {note}'**
+  String virtualHwLastEvent(String note);
+
+  /// No description provided for @virtualHwWireHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Binary Wire Inspector'**
+  String get virtualHwWireHeading;
+
+  /// No description provided for @virtualHwTelemetryLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'0x01 Telemetry (20B):'**
+  String get virtualHwTelemetryLabel;
+
+  /// No description provided for @virtualHwStatusLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'0x03 Status / ENV (16B):'**
+  String get virtualHwStatusLabel;
+
+  /// No description provided for @virtualHwNoFrames.
+  ///
+  /// In en, this message translates to:
+  /// **'No frames emitted yet'**
+  String get virtualHwNoFrames;
+
+  /// No description provided for @settingsSpo2Calibration.
+  ///
+  /// In en, this message translates to:
+  /// **'SpO₂ calibration'**
+  String get settingsSpo2Calibration;
+
+  /// No description provided for @settingsSpo2Uncalibrated.
+  ///
+  /// In en, this message translates to:
+  /// **'Factory Maxim curve (uncalibrated — 1.00x / 0.0%)'**
+  String get settingsSpo2Uncalibrated;
+
+  /// No description provided for @settingsSpo2Calibrated.
+  ///
+  /// In en, this message translates to:
+  /// **'Scale {scale}x, offset {offset}% (unverified unless paired with clinical oximeter)'**
+  String settingsSpo2Calibrated(String scale, String offset);
+
+  /// No description provided for @settingsResetToFactory.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset to factory curve'**
+  String get settingsResetToFactory;
+
+  /// No description provided for @ecgExportCsv.
+  ///
+  /// In en, this message translates to:
+  /// **'Export 250 Hz CSV'**
+  String get ecgExportCsv;
+
+  /// No description provided for @ecgNoiseHoldStill.
+  ///
+  /// In en, this message translates to:
+  /// **'Noise or motion detected — hold still and check leads/finger contact'**
+  String get ecgNoiseHoldStill;
+
+  /// No description provided for @patientFullName.
+  ///
+  /// In en, this message translates to:
+  /// **'Full Name'**
+  String get patientFullName;
+
+  /// No description provided for @patientFullNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'e.g. Sunita Devi'**
+  String get patientFullNameHint;
+
+  /// No description provided for @patientAgeYears.
+  ///
+  /// In en, this message translates to:
+  /// **'Age (years)'**
+  String get patientAgeYears;
+
+  /// No description provided for @patientSex.
+  ///
+  /// In en, this message translates to:
+  /// **'Sex'**
+  String get patientSex;
+
+  /// No description provided for @patientHeightOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Height cm (Optional)'**
+  String get patientHeightOptional;
+
+  /// No description provided for @patientWeightOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Weight kg (Optional)'**
+  String get patientWeightOptional;
+
+  /// No description provided for @patientKnownConditionsOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Known Conditions (Optional)'**
+  String get patientKnownConditionsOptional;
+
+  /// No description provided for @patientKnownConditionsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Select any chronic conditions'**
+  String get patientKnownConditionsHint;
+
+  /// No description provided for @patientProblemsOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Current / Previous Problems (Optional)'**
+  String get patientProblemsOptional;
+
+  /// No description provided for @patientProblemsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'e.g. chest discomfort on walking, cough for 4 days...'**
+  String get patientProblemsHint;
+
+  /// No description provided for @patientLocationOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Location (Optional)'**
+  String get patientLocationOptional;
+
+  /// No description provided for @patientPhoneOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Phone (Optional)'**
+  String get patientPhoneOptional;
+
+  /// No description provided for @patientNotesOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'Additional Notes (Optional)'**
+  String get patientNotesOptional;
+
+  /// No description provided for @patientRegisterButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Register Patient'**
+  String get patientRegisterButton;
+
+  /// No description provided for @patientBodyProfile.
+  ///
+  /// In en, this message translates to:
+  /// **'Body profile'**
+  String get patientBodyProfile;
+
+  /// No description provided for @patientReportedProblems.
+  ///
+  /// In en, this message translates to:
+  /// **'Reported problems'**
+  String get patientReportedProblems;
 }
 
 class _AppLocalizationsDelegate

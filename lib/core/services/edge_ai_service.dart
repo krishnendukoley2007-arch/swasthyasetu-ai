@@ -16,6 +16,7 @@ class EdgeAiAnomalyResult {
   final String inferenceBackend;
   final int windowSamples;
   final String advisoryMessage;
+  final bool hasValidWindow;
 
   const EdgeAiAnomalyResult({
     required this.isAnomaly,
@@ -26,19 +27,21 @@ class EdgeAiAnomalyResult {
     required this.inferenceBackend,
     required this.windowSamples,
     required this.advisoryMessage,
+    this.hasValidWindow = true,
   });
 
   factory EdgeAiAnomalyResult.baseline({bool isDemo = false}) {
     return EdgeAiAnomalyResult(
       isAnomaly: false,
-      anomalyScore: 0.006,
+      anomalyScore: 0.0,
       threshold: EdgeAiService.kDefaultAnomalyThreshold,
-      latencyMs: 0.4,
+      latencyMs: 0.0,
       isDemo: isDemo,
       inferenceBackend:
-          '1D-CNN Autoencoder (Synthetic Morphology Benchmark · On-Device Runtime)',
+          '1D-CNN Autoencoder (MIT-BIH Lead MLII · On-Device Runtime)',
       windowSamples: 0,
       advisoryMessage: 'Rhythm pattern matches normal sinus baseline',
+      hasValidWindow: false,
     );
   }
 }
@@ -98,19 +101,20 @@ class EdgeAiDetailedEvaluation {
 
 /// On-Device Edge AI Rhythm Pattern Anomaly Detection Service.
 ///
-/// Implements a 1D Convolutional Neural Network (1D-CNN) Autoencoder
-/// trained on synthetic ECG waveforms modeled on typical Lead I normal
-/// sinus rhythm (NSR) beat morphology at 250 Hz.
+/// Implements a 119-parameter 1D Convolutional Neural Network (1D-CNN)
+/// Autoencoder trained on real human ECG recordings from the PhysioNet MIT-BIH
+/// Arrhythmia Database (Lead MLII, resampled 360 Hz -> 250 Hz, 0.5–40 Hz
+/// bandpass, strict patient-wise train/validation split across 8 training NSR
+/// patients and 9 held-out validation patients; held-out ROC-AUC = 0.8856).
 ///
-/// NOTE: Training data is parametric (Gaussian P-QRS-T generator), NOT
-/// real recorded PhysioNet MIT-BIH data. Anomaly separation has been
-/// validated on synthetic clusters only; real-world accuracy on noisy
-/// AD8232 hardware recordings is pending.
+/// NOTE: Real-world performance on raw wearable AD8232 electrode leads remains
+/// unverified until paired field CSV strips are collected and fine-tuned via
+/// `tools/train_ecg_autoencoder.py --fine-tune-csv`.
 ///
 /// Training Pipeline:
 /// - Architecture: Conv1D (kernel=5, stride=2, 4 ch) -> Conv1D (kernel=5, stride=2, 2 ch) ->
 ///   ConvTranspose1D (kernel=4, stride=2, 4 ch) -> ConvTranspose1D (kernel=4, stride=2, 1 ch).
-/// - Model trained in PyTorch (Adam, MSE loss) using `tools/train_ecg_autoencoder.py`.
+/// - Model trained in PyTorch (Adam + latent sparsity + contrastive margin) using `tools/train_ecg_autoencoder.py`.
 /// - Trained weights exported to `assets/models/ecg_autoencoder_weights.json` and bundled into
 ///   an embedded Dart tensor forward engine.
 ///
@@ -118,74 +122,136 @@ class EdgeAiDetailedEvaluation {
 /// rather than diagnostic classification ensures the application remains firmly within
 /// assistive screening rather than medical diagnosis.
 class EdgeAiService {
-  static const double kDefaultAnomalyThreshold = 0.06;
-  static const int kWindowSize = 128; // ~0.5s beat window at 250 Hz
+  static const double kDefaultAnomalyThreshold = 0.035;
+  static const int kWindowSize = 128; // ~0.51s beat window at 250 Hz
   static const int kMinWindowSamples = 128;
+  static const int kRPeakOffset =
+      62; // Matches r_pre=62 in train_ecg_autoencoder.py
 
-  // Learned PyTorch weights trained on synthetic NSR beats (from tools/train_ecg_autoencoder.py)
+  /// Extracts a 128-sample window aligned so the dominant QRS R-peak sits at
+  /// index [kRPeakOffset] (sample 62), matching `tools/train_ecg_autoencoder.py`.
+  static List<int> extractCenteredWindow(List<int> ecgSamples) {
+    if (ecgSamples.length == kWindowSize) {
+      return List<int>.from(ecgSamples);
+    }
+    if (ecgSamples.length < kWindowSize) {
+      return List<int>.generate(kWindowSize, (i) {
+        if (ecgSamples.isNotEmpty) {
+          return ecgSamples[i % ecgSamples.length];
+        }
+        return 2048;
+      });
+    }
+
+    // Center on the most recent full R-peak inside valid interior bounds
+    // [kRPeakOffset, length - (kWindowSize - kRPeakOffset)].
+    final tailLen = math.min(
+      ecgSamples.length,
+      375,
+    ); // ~1.5s trailing beat zone
+    final tailStart = ecgSamples.length - tailLen;
+    double mean = 0.0;
+    for (int i = tailStart; i < ecgSamples.length; i++) {
+      mean += ecgSamples[i];
+    }
+    mean /= tailLen;
+
+    const validMin = kRPeakOffset;
+    final validMax = ecgSamples.length - (kWindowSize - kRPeakOffset);
+    final searchMin = math.max(validMin, tailStart + 10);
+    int bestPeak = -1;
+    double bestDev = 0.0;
+    for (int i = searchMin; i <= validMax; i++) {
+      final dev = (ecgSamples[i] - mean).abs();
+      if (dev > bestDev) {
+        bestDev = dev;
+        bestPeak = i;
+      }
+    }
+    if (bestPeak < 0) {
+      for (int i = 0; i < ecgSamples.length; i++) {
+        final dev = (ecgSamples[i] - mean).abs();
+        if (dev > bestDev) {
+          bestDev = dev;
+          bestPeak = i;
+        }
+      }
+    }
+
+    if (bestDev < 1e-3 || bestPeak < 0) {
+      return ecgSamples.sublist(ecgSamples.length - kWindowSize);
+    }
+    final start = (bestPeak - kRPeakOffset).clamp(
+      0,
+      ecgSamples.length - kWindowSize,
+    );
+    return ecgSamples.sublist(start, start + kWindowSize);
+  }
+
+  // Learned PyTorch weights trained on PhysioNet MIT-BIH NSR beats (from tools/train_ecg_autoencoder.py)
   static const List<List<List<double>>> _enc1Weight = [
     [
-      [0.21772, 0.51329, 0.18705, 0.67177, 0.06646],
+      [0.43525, 0.28718, -0.08074, 0.17058, -0.30795],
     ],
     [
-      [-0.21556, -0.43132, 0.04890, 0.23105, -0.34204],
+      [0.23952, -0.08855, 0.21375, 0.16097, -0.77586],
     ],
     [
-      [0.26335, 0.13499, 0.47566, 0.25678, 0.41816],
+      [0.41183, -0.06916, -0.03381, 0.04737, 0.45031],
     ],
     [
-      [-0.11796, 0.38200, 0.54808, 0.12919, -0.03545],
+      [-0.01288, -0.00503, 0.15629, 0.24567, 0.01372],
     ],
   ];
-  static const List<double> _enc1Bias = [0.07428, -0.45490, 0.26434, 0.76935];
+  static const List<double> _enc1Bias = [-0.75566, -0.29008, -0.37514, 0.43290];
 
   static const List<List<List<double>>> _enc2Weight = [
     [
-      [-0.03504, 0.04783, -0.15525, -0.05718, 0.30143],
-      [0.00616, 0.01311, 0.26534, 0.25658, 0.19280],
-      [0.02775, 0.12420, -0.07571, 0.33422, 0.28898],
-      [0.05786, -0.19053, -0.08307, 0.40284, 0.66966],
+      [-0.01014, -0.20318, -0.03381, -0.54267, 0.07927],
+      [0.02277, 0.20511, 0.07533, 0.43146, 0.03094],
+      [-0.07098, 0.27837, -0.04870, 0.46759, 0.08821],
+      [0.04998, -0.08658, 0.03969, 0.28133, 0.04285],
     ],
     [
-      [0.07062, -0.24248, 0.23386, 0.30036, 0.23609],
-      [-0.06692, -0.18577, -0.30095, -0.08452, 0.09328],
-      [-0.04217, -0.02162, 0.21513, 0.22193, 0.30122],
-      [-0.05202, 0.06467, 0.30547, 0.61197, 0.17883],
+      [0.07872, 0.25992, -0.19625, 0.48468, 0.03170],
+      [-0.01711, -0.54368, 0.10538, 0.39442, 0.14051],
+      [0.19299, -0.29814, 0.00786, 0.14589, 0.03150],
+      [-0.25865, -0.13489, 0.37215, 0.12152, -0.05972],
     ],
   ];
-  static const List<double> _enc2Bias = [0.19717, 0.11885];
+  static const List<double> _enc2Bias = [-0.01051, -0.03684];
 
   static const List<List<List<double>>> _dec1Weight = [
     [
-      [0.07049, -0.14818, -0.26761, -0.14911],
-      [-0.09008, 0.00562, 0.33992, -0.28754],
-      [-0.16899, -0.21905, 0.06424, 0.59141],
-      [0.30291, 0.16049, -0.19694, -0.14892],
+      [0.00408, 0.0, -0.03590, 0.0],
+      [0.10645, 0.62206, -1.12247, -1.55544],
+      [-0.17929, 0.14113, 1.28228, 0.93027],
+      [0.01791, -0.93849, -1.72508, -0.79815],
     ],
     [
-      [-0.04977, -0.10105, -0.02684, -0.05933],
-      [0.19952, -0.24421, -0.14261, -0.00197],
-      [0.17003, 0.19047, 0.58212, 0.00893],
-      [-0.43502, -0.49397, -0.14803, -0.02419],
+      [-0.02123, 0.0, -0.00676, 0.0],
+      [-0.04784, -0.99644, 0.02616, 0.76986],
+      [-0.31727, 0.98630, 1.15511, -0.02377],
+      [-0.63175, -0.62526, 0.77918, -0.62522],
     ],
   ];
-  static const List<double> _dec1Bias = [-0.23952, -0.15495, -0.09817, 0.44755];
+  static const List<double> _dec1Bias = [-0.07625, 0.19553, 0.19181, 0.32544];
 
   static const List<List<List<double>>> _dec2Weight = [
     [
-      [0.08594, -0.20859, 0.09259, -0.24087],
+      [0.0, -0.00005, 0.00002, -0.00107],
     ],
     [
-      [-0.41616, -0.41791, -0.22567, 0.20978],
+      [-0.72697, -1.66420, -1.79652, -0.76554],
     ],
     [
-      [0.43527, 0.62132, 0.27693, 0.00329],
+      [0.36605, 0.98434, 0.96333, 0.33377],
     ],
     [
-      [-0.53394, -0.71395, -0.64299, -0.40378],
+      [-0.77952, -1.62339, -1.50808, -0.71685],
     ],
   ];
-  static const List<double> _dec2Bias = [-0.37133];
+  static const List<double> _dec2Bias = [-0.01435];
 
   /// Evaluates an ECG window and returns a reconstruction anomaly score.
   Future<EdgeAiAnomalyResult> evaluateRhythmWindow({
@@ -199,20 +265,21 @@ class EdgeAiService {
       stopwatch.stop();
       return EdgeAiAnomalyResult(
         isAnomaly: false,
-        anomalyScore: 0.006,
+        anomalyScore: 0.0,
         threshold: threshold,
         latencyMs: stopwatch.elapsedMicroseconds / 1000.0,
         isDemo: isDemo,
         inferenceBackend:
-            '1D-CNN Autoencoder (Synthetic NSR Weights · Pure Dart Tensor Runtime)',
+            '1D-CNN Autoencoder (MIT-BIH NSR Weights · Pure Dart Tensor Runtime)',
         windowSamples: ecgSamples.length,
         advisoryMessage:
             'Insufficient waveform samples for rhythm pattern check',
+        hasValidWindow: false,
       );
     }
 
-    // Extract the most recent 128-sample beat window (~0.51s at 250 Hz)
-    final rawWindow = ecgSamples.sublist(ecgSamples.length - kWindowSize);
+    // Extract a 128-sample beat window centered at R-peak index 62 (~0.51s at 250 Hz)
+    final rawWindow = extractCenteredWindow(ecgSamples);
 
     // 1. Z-score normalization (mean 0, variance 1)
     double sum = 0.0;
@@ -316,7 +383,7 @@ class EdgeAiService {
       latencyMs: elapsedMs,
       isDemo: isDemo,
       inferenceBackend:
-          '1D-CNN Autoencoder (Synthetic Morphology Benchmark · On-Device Runtime)',
+          '1D-CNN Autoencoder (MIT-BIH Lead MLII · On-Device Runtime)',
       windowSamples: kWindowSize,
       advisoryMessage: isAnomaly
           ? 'Rhythm pattern differs from normal sinus baseline — consider routine clinical check'
@@ -332,17 +399,7 @@ class EdgeAiService {
   }) async {
     final stopwatch = Stopwatch()..start();
 
-    List<int> rawWindow;
-    if (ecgSamples.length >= kWindowSize) {
-      rawWindow = ecgSamples.sublist(ecgSamples.length - kWindowSize);
-    } else {
-      rawWindow = List<int>.generate(kWindowSize, (i) {
-        if (ecgSamples.isNotEmpty) {
-          return ecgSamples[i % ecgSamples.length];
-        }
-        return 2048;
-      });
-    }
+    final rawWindow = extractCenteredWindow(ecgSamples);
 
     // 1. Z-score normalization (mean 0, variance 1)
     double sum = 0.0;
@@ -454,7 +511,7 @@ class EdgeAiService {
       latencyMs: elapsedMs,
       throughputBps: throughput,
       hardwareBackend:
-          'Device CPU (Dart SIMD) · Qualcomm Snapdragon / Hexagon / NNAPI Compliant',
+          'Device CPU (Pure Dart Tensor Runtime · Qualcomm Snapdragon Compatible)',
       advisoryMessage: isAnomaly
           ? 'Atypical rhythm morphology flagged (reconstruction divergence)'
           : 'Rhythm morphology concordant with normal sinus baseline',

@@ -3,6 +3,9 @@ class Patient {
   final String name;
   final int age;
   final String sex;
+  final double? heightCm;
+  final double? weightKg;
+  final String? problems;
   final String? location;
   final String? phone;
   final String? notes;
@@ -18,6 +21,9 @@ class Patient {
     required this.name,
     required this.age,
     required this.sex,
+    this.heightCm,
+    this.weightKg,
+    this.problems,
     this.location,
     this.phone,
     this.notes,
@@ -29,11 +35,39 @@ class Patient {
     this.retryCount,
   });
 
+  /// Computes BMI from height (cm) and weight (kg), returning null when
+  /// measurements are missing or non-positive.
+  static double? computeBmi(double? heightCm, double? weightKg) {
+    if (heightCm == null ||
+        weightKg == null ||
+        heightCm <= 0 ||
+        weightKg <= 0) {
+      return null;
+    }
+    final m = heightCm / 100.0;
+    return weightKg / (m * m);
+  }
+
+  /// Coarse WHO BMI band label for screening context.
+  static String? computeBmiBand(double? bmiValue) {
+    if (bmiValue == null) return null;
+    if (bmiValue < 18.5) return 'Underweight';
+    if (bmiValue < 25) return 'Healthy range';
+    if (bmiValue < 30) return 'Overweight';
+    return 'Obese range';
+  }
+
+  double? get bmi => computeBmi(heightCm, weightKg);
+  String? get bmiBand => computeBmiBand(bmi);
+
   factory Patient.fromJson(Map<String, dynamic> json) => Patient(
     id: json['id'] as String,
     name: json['name'] as String,
     age: json['age'] as int,
     sex: json['sex'] as String,
+    heightCm: (json['heightCm'] as num?)?.toDouble(),
+    weightKg: (json['weightKg'] as num?)?.toDouble(),
+    problems: json['problems'] as String?,
     location: json['location'] as String?,
     phone: json['phone'] as String?,
     notes: json['notes'] as String?,
@@ -53,6 +87,9 @@ class Patient {
     'name': name,
     'age': age,
     'sex': sex,
+    'heightCm': heightCm,
+    'weightKg': weightKg,
+    'problems': problems,
     'location': location,
     'phone': phone,
     'notes': notes,
@@ -69,6 +106,9 @@ class Patient {
     String? name,
     int? age,
     String? sex,
+    double? heightCm,
+    double? weightKg,
+    String? problems,
     String? location,
     String? phone,
     String? notes,
@@ -83,6 +123,9 @@ class Patient {
     name: name ?? this.name,
     age: age ?? this.age,
     sex: sex ?? this.sex,
+    heightCm: heightCm ?? this.heightCm,
+    weightKg: weightKg ?? this.weightKg,
+    problems: problems ?? this.problems,
     location: location ?? this.location,
     phone: phone ?? this.phone,
     notes: notes ?? this.notes,
@@ -99,6 +142,9 @@ class Patient {
     required String name,
     required int age,
     required String sex,
+    double? heightCm,
+    double? weightKg,
+    String? problems,
     String? location,
     String? phone,
     String? notes,
@@ -111,6 +157,9 @@ class Patient {
       name: name,
       age: age,
       sex: sex,
+      heightCm: heightCm,
+      weightKg: weightKg,
+      problems: problems,
       location: location,
       phone: phone,
       notes: notes,
@@ -136,6 +185,9 @@ class Patient {
           name == other.name &&
           age == other.age &&
           sex == other.sex &&
+          heightCm == other.heightCm &&
+          weightKg == other.weightKg &&
+          problems == other.problems &&
           location == other.location &&
           phone == other.phone &&
           notes == other.notes &&
@@ -152,6 +204,9 @@ class Patient {
     name,
     age,
     sex,
+    heightCm,
+    weightKg,
+    problems,
     location,
     phone,
     notes,

@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "note": "Field-reference chunks for offline explanation. Retrieved lexically (BM25) and filtered by rule tag. These are triage/first-response guidance for a community health worker, not diagnostic criteria and not a substitute for clinical assessment.",
   "chunks": [
     {
@@ -169,6 +169,41 @@
       "title": "Making a referral count",
       "ruleTags": [],
       "body": "A referral works when the receiving clinician can act on it. Send the measured values with their times, the symptoms and when they started, current medicines, known conditions, pregnancy status, and what you already did. Say plainly why you are worried. Confirm the person has transport and can reach the facility, and agree who will follow up if they do not arrive."
+    },
+    {
+      "id": "bmi-context-01",
+      "source": "ICMR / WHO body profile",
+      "title": "Height, weight, BMI and cardiovascular strain",
+      "ruleTags": [],
+      "body": "Body mass index (weight in kg divided by height in metres squared) adds essential context when interpreting pulse rate, blood pressure, fatigue, and breathlessness. Underweight values (below 18.5) increase vulnerability to weakness, anaemia, and delayed recovery from infection. Overweight (25 to 29.9) or obese (30 or higher) ranges add baseline workload to the heart and lungs, especially alongside hypertension, diabetes, or snoring. BMI informs nutrition and follow-up; it never replaces measured vitals."
+    },
+    {
+      "id": "chest-discomfort-01",
+      "source": "WHO / ICMR acute cardiac guidance",
+      "title": "Chest discomfort, palpitations and ECG checks",
+      "ruleTags": ["red_flag_symptoms", "ecg_irregular"],
+      "body": "Chest discomfort, pressure, tightness, or palpitations can come from muscle strain, acid reflux, anxiety, respiratory infection, or an acute heart problem. Ask if discomfort spreads to the left arm, jaw, neck, or back, or occurs with cold sweats, dizziness, or shortness of breath. Those features demand immediate hospital transfer even if a single-lead screening trace looks steady, because single-lead ECG cannot rule out a heart attack."
+    },
+    {
+      "id": "cough-airway-01",
+      "source": "WHO IMCI respiratory",
+      "title": "Cough and breathing comfort",
+      "ruleTags": ["respiratory_symptoms"],
+      "body": "For mild cough with normal oxygen saturation (95% or higher), steady breathing, and no danger signs, supportive care includes warm fluids, honey/ginger soothing drinks (for age over 1 year), steam inhalation, propped-up rest, and avoiding smoke exposure. Seek same-day clinical examination if cough brings high fever, fast breathing, chest pain, thick rusty/bloody phlegm, wheezing, or lasts beyond two weeks."
+    },
+    {
+      "id": "glucose-screening-01",
+      "source": "ICMR diabetes screening",
+      "title": "Blood glucose highs, lows and diabetes care",
+      "ruleTags": ["glucose_hypoglycemia", "glucose_hyperglycemia_high", "glucose_hyperglycemia_critical"],
+      "body": "Fasting plasma glucose of 70 to 99 mg/dL (up to 140 mg/dL post-meal) is the typical screening range. Readings below 70 mg/dL with sweating, shakiness, or confusion indicate possible hypoglycaemia: if alert, give 15g fast oral glucose immediately and recheck. Readings above 200 mg/dL or accompanied by nausea, deep fast breathing, confusion, or excessive thirst require urgent blood glucose meter confirmation and clinician review."
+    },
+    {
+      "id": "headache-dizziness-01",
+      "source": "WHO neurological & hydration",
+      "title": "Dizziness, headache and postural checks",
+      "ruleTags": ["dehydration_symptoms"],
+      "body": "Dizziness and headache frequently accompany dehydration, heat strain, fever, skipped meals, anaemia, or blood pressure swings. Hydrate with clean water or oral rehydration solution, rest seated, and check temperature plus cuff blood pressure. Seek urgent evaluation if dizziness or headache arrives suddenly with severe intensity, neck stiffness, blurred vision, slurred speech, one-sided weakness, or fainting."
     }
   ]
 }

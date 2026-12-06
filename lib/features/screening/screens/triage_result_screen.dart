@@ -12,11 +12,13 @@ import 'package:swasthyasetu_ai/data/repositories/emergency_repository.dart';
 import 'package:swasthyasetu_ai/domain/models/health_sample.dart';
 import 'package:swasthyasetu_ai/domain/models/patient.dart';
 import 'package:swasthyasetu_ai/domain/models/triage_result.dart';
+import 'package:swasthyasetu_ai/domain/models/user_account.dart';
 import 'package:swasthyasetu_ai/domain/rules/ecg_classifier.dart';
 import 'package:swasthyasetu_ai/core/services/pdf_clinical_report_service.dart';
 import 'package:swasthyasetu_ai/core/services/vernacular_guidance_service.dart';
 import 'package:swasthyasetu_ai/domain/rules/risk_engine.dart';
 import 'package:swasthyasetu_ai/core/services/edge_ai_service.dart';
+import 'package:swasthyasetu_ai/features/auth/state/auth_controller.dart';
 import 'package:swasthyasetu_ai/features/screening/state/screening_draft.dart';
 import 'package:swasthyasetu_ai/features/screening/widgets/doctor_referral_dialog.dart';
 import 'package:swasthyasetu_ai/features/screening/widgets/trust_provenance_sheet.dart';
@@ -24,7 +26,7 @@ import 'package:swasthyasetu_ai/features/screening/widgets/what_is_my_situation_
 import 'package:uuid/uuid.dart';
 
 const _kAiPatternTitle = 'Edge AI Pattern Check';
-const _kAiPillText = '1D-CNN (Synthetic NSR)';
+const _kAiPillText = '1D-CNN (MIT-BIH NSR)';
 const _kAiPatternBaseline = 'Rhythm pattern within normal sinus baseline';
 const _kAiPatternDiffers =
     'Rhythm pattern differs from normal baseline — consider routine check';
@@ -64,6 +66,7 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
   /// text-scale change, and a screening that saved itself three times because
   /// the worker rotated the phone would be a data-integrity bug.
   bool _persistStarted = false;
+  bool _persistingInFlight = false;
 
   /// One-shot. The explanation opens itself once, on the visit that actually
   /// wrote the record — never on back-navigation, or returning from the chat
@@ -75,6 +78,7 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
   Patient? _patient;
   String _guidanceLanguage = 'hi';
   EdgeAiAnomalyResult? _aiAnomalyResult;
+  Future<void>? _aiEvalFuture;
 
   @override
   void initState() {
@@ -149,14 +153,20 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
 
     if (draft.hasPatient && draft.sample != null) {
       _patient = draft.patient;
-      _evaluateAiAnomaly(draft);
+      final effectiveSample = draft.isDemoDevice && !draft.sample!.isDemo
+          ? draft.sample!.copyWith(isDemo: true)
+          : draft.sample!;
+      _aiEvalFuture ??= _evaluateAiAnomaly(draft);
       _triageResult = RiskEngine.evaluateWithPatient(
-        sample: draft.sample!,
+        sample: effectiveSample,
         symptoms: draft.symptoms,
         patient: draft.patient!,
+        rrIntervals: draft.rrIntervals,
+        rhythmIrregular: draft.rhythmIrregular,
       );
       _extraData = {
         'sample': draft.sample!.toJson(),
+        'isDemo': draft.sample!.isDemo || draft.isDemoDevice,
         'symptoms': draft.symptoms,
         'duration': draft.symptomDuration,
         'notes': draft.symptomNotes,
@@ -164,11 +174,11 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
         'patientName': draft.patient!.name,
       };
 
-      if (!_persistStarted) {
+      if (!_persistStarted || draft.needsResave) {
         _persistStarted = true;
         _saveState = _SaveState.saving;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _persist(draft);
+          if (mounted) _persist(ref.read(screeningDraftProvider));
         });
       }
     } else {
@@ -183,6 +193,7 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
               context.l10n.patientWalkIn,
           age: 35,
           sex: 'M',
+          isDemo: true,
           createdAt: DateTime.now(),
         );
       }
@@ -207,8 +218,9 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
     final patient = draft.patient ?? _patient;
     if (result == null || sample == null || patient == null) return;
 
-    // Already written on a previous visit to this screen (back-navigation).
-    if (draft.isSaved) {
+    // Already written on a previous visit to this screen (back-navigation)
+    // with no edits since then.
+    if (draft.isSaved && !draft.needsResave) {
       if (mounted) {
         setState(() {
           _saveState = _SaveState.saved;
@@ -218,57 +230,71 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
       return;
     }
 
-    final id = const Uuid().v4();
-    final settings = ref.read(settingsProvider);
-
-    // Best-effort, and only with consent. Returns null on a cold GPS rather
-    // than delaying the save — an untagged screening is fine, a lost one is not.
-    final fix = await ref
-        .read(locationServiceProvider)
-        .currentFix(consented: settings.locationConsent);
-
-    final screening = Screening(
-      id: id,
-      patientId: patient.id,
-      deviceId: draft.deviceId,
-      // HealthSample carries epoch millis; the screening row wants a DateTime.
-      timestamp:
-          draft.startedAt ??
-          DateTime.fromMillisecondsSinceEpoch(sample.timestamp),
-      heartRate: sample.heartRateBpm,
-      spo2: sample.spo2Percent,
-      temperature: sample.temperatureC,
-      ecgRhythm: EcgClassifier.classify(
-        heartRate: sample.heartRateBpm,
-        quality: sample.ecgSignalQuality,
-        rrIntervalMs: sample.rrIntervalMs,
-      ),
-      ecgQualityScore: sample.ecgSignalQuality,
-      rrIntervalMs: sample.rrIntervalMs,
-      pttMs: sample.pttMs,
-      estimatedSystolic: sample.estimatedSystolic,
-      estimatedDiastolic: sample.estimatedDiastolic,
-      bpConfidence: sample.bpConfidence,
-      estimatedGlucose: sample.estimatedGlucose,
-      glucoseConfidence: sample.glucoseConfidence,
-      symptoms: draft.symptoms,
-      symptomDuration: draft.symptomDuration,
-      symptomNotes: draft.symptomNotes,
-      riskLevel: result.level,
-      riskScore: result.score,
-      triggeredRules: result.triggeredRules,
-      recommendedAction: result.recommendedAction,
-      escalationLevel: result.escalationLevel,
-      // Location only when the worker consented, and only then. An unconsented
-      // screening carries no coordinates at all rather than nulls-in-a-column.
-      latitude: fix?.latitude,
-      longitude: fix?.longitude,
-      isDemo: false,
-      aiAnomalyFlag: _aiAnomalyResult?.isAnomaly ?? false,
-      aiAnomalyScore: _aiAnomalyResult?.anomalyScore ?? 0.0,
-    );
-
+    if (_persistingInFlight) return;
+    _persistingInFlight = true;
     try {
+      final id = draft.savedScreeningId ?? const Uuid().v4();
+      final settings = ref.read(settingsProvider);
+
+      if (draft.ecgSamples.isNotEmpty && _aiAnomalyResult == null) {
+        await (_aiEvalFuture ?? _evaluateAiAnomaly(draft));
+      }
+
+      // Best-effort, and only with consent. Returns null on a cold GPS rather
+      // than delaying the save — an untagged screening is fine, a lost one is not.
+      final fix = await ref
+          .read(locationServiceProvider)
+          .currentFix(consented: settings.locationConsent);
+
+      final screening = Screening(
+        id: id,
+        patientId: patient.id,
+        deviceId: draft.deviceId,
+        // HealthSample carries epoch millis; the screening row wants a DateTime.
+        timestamp:
+            draft.startedAt ??
+            DateTime.fromMillisecondsSinceEpoch(sample.timestamp),
+        heartRate: sample.heartRateBpm,
+        spo2: sample.spo2Percent,
+        temperature: sample.temperatureC,
+        ecgRhythm: EcgClassifier.classify(
+          heartRate: sample.heartRateBpm,
+          quality: sample.ecgSignalQuality,
+          rrIntervalMs: sample.rrIntervalMs,
+          rrIntervals: draft.rrIntervals,
+        ),
+        ecgQualityScore: sample.ecgSignalQuality,
+        rrIntervalMs: sample.rrIntervalMs,
+        pttMs: sample.pttMs,
+        estimatedSystolic: sample.estimatedSystolic,
+        estimatedDiastolic: sample.estimatedDiastolic,
+        bpConfidence: sample.bpConfidence,
+        estimatedGlucose: sample.estimatedGlucose,
+        glucoseConfidence: sample.glucoseConfidence,
+        symptoms: draft.symptoms,
+        symptomDuration: draft.symptomDuration,
+        symptomNotes: draft.symptomNotes,
+        riskLevel: result.level,
+        riskScore: result.score,
+        triggeredRules: result.triggeredRules,
+        recommendedAction: result.recommendedAction,
+        escalationLevel: result.escalationLevel,
+        // Location only when the worker consented, and only then. An unconsented
+        // screening carries no coordinates at all rather than nulls-in-a-column.
+        latitude: fix?.latitude,
+        longitude: fix?.longitude,
+        isDemo: sample.isDemo || draft.isDemoDevice,
+        aiAnomalyFlag: _aiAnomalyResult?.isAnomaly ?? false,
+        aiAnomalyScore: _aiAnomalyResult?.anomalyScore ?? 0.0,
+      );
+
+      final patientRepo = ref.read(patientRepositoryProvider);
+      if (await patientRepo.getById(patient.id) == null) {
+        await patientRepo.save(patient);
+      }
+      if (draft.savedScreeningId != null) {
+        await ref.read(explanationRepositoryProvider).deleteForScreening(id);
+      }
       await ref
           .read(screeningRepositoryProvider)
           .save(
@@ -295,6 +321,8 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
         _saveState = _SaveState.failed;
         _saveError = error.toString();
       });
+    } finally {
+      _persistingInFlight = false;
     }
   }
 
@@ -341,10 +369,9 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
             ecgSamples: draft.ecgSamples,
             isDemo: _triageResult?.isDemo ?? false,
           );
+      _aiAnomalyResult = res;
       if (mounted) {
-        setState(() {
-          _aiAnomalyResult = res;
-        });
+        setState(() {});
       }
     } catch (_) {
       // Advisory only — fail safely
@@ -378,9 +405,9 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
       isDemo: isDemo,
       hardwareSource: hardwareSource,
       clinicalRuleId: ruleId,
-      latencyMs: _aiAnomalyResult?.latencyMs ?? 0.85,
+      latencyMs: _aiAnomalyResult?.latencyMs ?? 0.0,
       aiAnomalyFlag: _aiAnomalyResult?.isAnomaly ?? false,
-      aiAnomalyScore: _aiAnomalyResult?.anomalyScore ?? 0.05,
+      aiAnomalyScore: _aiAnomalyResult?.anomalyScore ?? 0.0,
       englishStoragePreview: storagePreview,
     );
   }
@@ -833,7 +860,11 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
                 ),
                 const AppSpacing.hsm(),
                 Expanded(child: Overline(context.l10n.triageRiskScore)),
-                const ProvenanceTag(Provenance.measured),
+                ProvenanceTag(
+                  (_triageResult?.isDemo ?? true)
+                      ? Provenance.demo
+                      : Provenance.measured,
+                ),
               ],
             ),
             const AppSpacing.vmd(),
@@ -1135,38 +1166,40 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
   Widget _buildVitalsSummaryCard() {
     final theme = Theme.of(context);
     final vitals = _triageResult!.vitals;
+    final hr = (vitals['heart_rate'] as num?)?.round() ?? 0;
+    final spo2 = (vitals['spo2'] as num?)?.round() ?? 0;
+    final temp = (vitals['temperature'] as num?)?.toDouble() ?? 0.0;
+    final ecgQuality = (vitals['ecg_quality'] as num?)?.toDouble();
 
     final vitalItems = [
       _VitalSummaryItem(
         context.l10n.vitalHeartRate,
-        '${vitals['heart_rate'] ?? 0} BPM',
+        hr > 0 ? '$hr BPM' : '—',
         Icons.favorite_rounded,
         theme.colorScheme.primary,
-        alert:
-            (vitals['heart_rate'] ?? 0) > 100 ||
-            (vitals['heart_rate'] ?? 0) < 50,
+        alert: hr > 0 && (hr > 100 || hr < 50),
       ),
       _VitalSummaryItem(
         context.l10n.vitalSpo2,
-        '${vitals['spo2'] ?? 0}%',
+        spo2 > 0 ? '$spo2%' : '—',
         Icons.air_rounded,
         theme.colorScheme.secondary,
-        alert: (vitals['spo2'] ?? 100) < 95,
+        alert: spo2 > 0 && spo2 < 95,
       ),
       _VitalSummaryItem(
         context.l10n.vitalTemperature,
-        '${vitals['temperature'] ?? 0}°C',
+        temp > 0 ? '${temp.toStringAsFixed(1)}°C' : '—',
         Icons.thermostat_rounded,
         theme.colorScheme.tertiary,
-        alert: (vitals['temperature'] ?? 0) >= 38.0,
+        alert: temp >= 38.0,
       ),
-      if (vitals['ecg_quality'] != null)
+      if (ecgQuality != null && ecgQuality > 0)
         _VitalSummaryItem(
           context.l10n.vitalEcgQuality,
-          '${(vitals['ecg_quality'] * 100).round()}%',
+          '${(ecgQuality * 100).round()}%',
           Icons.monitor_heart_rounded,
           theme.colorScheme.primary.withValues(alpha: 0.8),
-          alert: (vitals['ecg_quality'] ?? 1.0) < 0.5,
+          alert: ecgQuality < 0.5,
         ),
     ];
 
@@ -1283,16 +1316,23 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
   Widget _buildEdgeAiPatternCard() {
     final theme = Theme.of(context);
     final res = _aiAnomalyResult;
-    final isAnomaly = res?.isAnomaly ?? false;
-    final anomalyScore = res?.anomalyScore ?? 0.05;
-    final latency = res?.latencyMs ?? 0.8;
+    final hasValidWindow =
+        res != null &&
+        res.hasValidWindow &&
+        res.windowSamples >= EdgeAiService.kMinWindowSamples;
+    final isAnomaly = hasValidWindow && res.isAnomaly;
     final statusColor = isAnomaly ? AppTheme.tertiaryAmber : AppTheme.riskGreen;
     final statusIcon = isAnomaly
         ? Icons.waves_rounded
         : Icons.verified_user_rounded;
-    final statusText = isAnomaly ? _kAiPatternDiffers : _kAiPatternBaseline;
-    final scoreStats =
-        'Latency: ${latency.toStringAsFixed(1)}ms | Score: ${anomalyScore.toStringAsFixed(2)} (thresh: 0.38)';
+    final statusText = !hasValidWindow
+        ? 'No 128-sample ECG window captured — pattern check skipped'
+        : (isAnomaly ? _kAiPatternDiffers : _kAiPatternBaseline);
+    final thresh = (res?.threshold ?? EdgeAiService.kDefaultAnomalyThreshold)
+        .toStringAsFixed(3);
+    final scoreStats = hasValidWindow
+        ? 'Latency: ${res.latencyMs.toStringAsFixed(1)}ms | Score: ${res.anomalyScore.toStringAsFixed(3)} (thresh: $thresh)'
+        : 'Latency: — | Score: — (thresh: $thresh)';
 
     return Padding(
       padding: const EdgeInsets.symmetric(
@@ -1510,9 +1550,13 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
 
   Widget _buildSymptomsCard(Color riskColor, Color containerColor) {
     final theme = Theme.of(context);
+    final draft = ref.watch(screeningDraftProvider);
     final symptoms = _triageResult!.symptoms;
-
-    if (symptoms.isEmpty) return const SizedBox.shrink();
+    final duration =
+        draft.symptomDuration ?? _extraData?['duration'] as String?;
+    final notes = draft.symptomNotes ?? _extraData?['notes'] as String?;
+    final hasNotes = notes != null && notes.trim().isNotEmpty;
+    final canEdit = (draft.sample ?? _extraData?['sample']) != null;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingLg),
@@ -1523,54 +1567,101 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
               children: [
-                Icon(Icons.healing_rounded, color: riskColor, size: 22),
-                const AppSpacing.hsm(),
-                Expanded(
-                  child: Text(
-                    context.l10n.triageReportedSymptoms,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: riskColor,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.healing_rounded, color: riskColor, size: 22),
+                    const AppSpacing.hsm(),
+                    Flexible(
+                      child: Text(
+                        context.l10n.triageReportedSymptoms,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: riskColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (canEdit)
+                  AppTextButton(
+                    label: context.l10n.actionChange,
+                    icon: const Icon(Icons.edit_outlined, size: 16),
+                    onPressed: () => context.go(
+                      '/screening/symptoms',
+                      extra: {
+                        if (draft.sample != null) 'liveSample': draft.sample,
+                      },
                     ),
                   ),
-                ),
               ],
             ),
             const AppSpacing.vmd(),
-            AppStaggeredList(
-              duration: AppTheme.durationMd,
-              delay: const Duration(milliseconds: 80),
-              children: symptoms.asMap().entries.map((entry) {
-                final index = entry.key;
-                final symptom = entry.value;
-                return Chip(
-                  label: Text(context.l10n.symptomText(symptom)),
-                  avatar: CircleAvatar(
-                    radius: 10,
-                    backgroundColor: riskColor.withValues(alpha: 0.2),
-                    child: Text(
-                      '${index + 1}',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: riskColor,
-                        fontSize: 10,
+            if (symptoms.isEmpty)
+              Text(
+                context.l10n.symptomsNoneReported,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              )
+            else
+              AppStaggeredList(
+                duration: AppTheme.durationMd,
+                delay: const Duration(milliseconds: 80),
+                children: symptoms.asMap().entries.map((entry) {
+                  final index = entry.key;
+                  final symptom = entry.value;
+                  return Chip(
+                    label: Text(context.l10n.symptomText(symptom)),
+                    avatar: CircleAvatar(
+                      radius: 10,
+                      backgroundColor: riskColor.withValues(alpha: 0.2),
+                      child: Text(
+                        '${index + 1}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: riskColor,
+                          fontSize: 10,
+                        ),
                       ),
                     ),
-                  ),
-                  backgroundColor: riskColor.withValues(alpha: 0.1),
-                  labelStyle: TextStyle(
-                    color: riskColor,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  side: BorderSide(color: riskColor.withValues(alpha: 0.3)),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusFull),
-                  ),
-                );
-              }).toList(),
-            ),
+                    backgroundColor: riskColor.withValues(alpha: 0.1),
+                    labelStyle: TextStyle(
+                      color: riskColor,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    side: BorderSide(color: riskColor.withValues(alpha: 0.3)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusFull),
+                    ),
+                  );
+                }).toList(),
+              ),
+            if (duration != null && duration.trim().isNotEmpty) ...[
+              const AppSpacing.vsm(),
+              Text(
+                '${context.l10n.symptomsDuration}: ${context.l10n.symptomDurationText(duration)}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            if (hasNotes) ...[
+              const AppSpacing.vsm(),
+              Text(
+                '${context.l10n.symptomsNotes}: ${notes.trim()}',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurface,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -1706,12 +1797,17 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
         patientId: patient.id,
         deviceId: draft.deviceId.isNotEmpty ? draft.deviceId : 'SSAI-SENSE-01',
         timestamp: DateTime.now(),
-        heartRate: (v['heart_rate'] as num?)?.toInt() ?? 75,
-        spo2: (v['spo2'] as num?)?.toInt() ?? 98,
-        temperature: (v['temperature'] as num?)?.toDouble() ?? 37.0,
+        heartRate: (v['heart_rate'] as num?)?.toInt() ?? 0,
+        spo2: (v['spo2'] as num?)?.toInt() ?? 0,
+        temperature: (v['temperature'] as num?)?.toDouble() ?? 0.0,
+        ecgQualityScore: (v['ecg_quality'] as num?)?.toDouble() ?? 0.0,
+        rrIntervalMs: draft.sample?.rrIntervalMs ?? 0,
         estimatedGlucose: (v['glucose'] as num?)?.toInt() ?? 0,
         estimatedSystolic: (v['systolic'] as num?)?.toInt() ?? 0,
         estimatedDiastolic: (v['diastolic'] as num?)?.toInt() ?? 0,
+        symptomDuration:
+            draft.symptomDuration ?? _extraData?['duration'] as String?,
+        symptomNotes: draft.symptomNotes ?? _extraData?['notes'] as String?,
         riskScore: _triageResult!.score,
         riskLevel: _triageResult!.level,
         triggeredRules: _triageResult!.triggeredRules,
@@ -1736,23 +1832,25 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
     if (_triageResult == null) return const SizedBox.shrink();
 
     final draft = ref.read(screeningDraftProvider);
+    final ecgQuality =
+        (_triageResult!.vitals['ecg_quality'] as num?)?.toDouble() ?? 0.0;
     final sample =
         draft.sample ??
         HealthSample(
           timestamp: DateTime.now().millisecondsSinceEpoch,
-          heartRateBpm: _triageResult!.vitals['heart_rate'] ?? 72,
-          spo2Percent: _triageResult!.vitals['spo2'] ?? 98,
+          heartRateBpm:
+              (_triageResult!.vitals['heart_rate'] as num?)?.round() ?? 0,
+          spo2Percent: (_triageResult!.vitals['spo2'] as num?)?.round() ?? 0,
           temperatureC:
-              (_triageResult!.vitals['temperature'] as num?)?.toDouble() ??
-              36.6,
-          estimatedGlucose: _triageResult!.vitals['glucose'] ?? 100,
-          estimatedSystolic: _triageResult!.vitals['systolic'] ?? 120,
-          estimatedDiastolic: _triageResult!.vitals['diastolic'] ?? 80,
-          ecgSignalQuality:
-              (_triageResult!.vitals['ecg_quality'] as num?)?.toDouble() ?? 0.9,
-          rPeakDetected: true,
-          rrIntervalMs: 800,
-          batteryPercent: 90,
+              (_triageResult!.vitals['temperature'] as num?)?.toDouble() ?? 0.0,
+          estimatedGlucose: _triageResult!.vitals['glucose'] ?? 0,
+          estimatedSystolic: _triageResult!.vitals['systolic'] ?? 0,
+          estimatedDiastolic: _triageResult!.vitals['diastolic'] ?? 0,
+          ecgSignalQuality: ecgQuality,
+          rPeakDetected: false,
+          rrIntervalMs: 0,
+          batteryPercent: 100,
+          isDemo: _triageResult!.isDemo,
         );
 
     final riskBand = switch (_triageResult!.level.toUpperCase()) {
@@ -1777,22 +1875,29 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
     if (_triageResult == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
 
+    final draft = ref.read(screeningDraftProvider);
+    final ecgQuality =
+        (_triageResult!.vitals['ecg_quality'] as num?)?.toDouble() ?? 0.0;
     final assessment = RiskEngine.assess(
-      sample: HealthSample(
-        timestamp: DateTime.now().millisecondsSinceEpoch,
-        heartRateBpm: _triageResult!.vitals['heart_rate'] ?? 0,
-        spo2Percent: _triageResult!.vitals['spo2'] ?? 0,
-        temperatureC:
-            (_triageResult!.vitals['temperature'] as num?)?.toDouble() ?? 0,
-        estimatedGlucose: _triageResult!.vitals['glucose'] ?? 0,
-        estimatedSystolic: _triageResult!.vitals['systolic'] ?? 0,
-        estimatedDiastolic: _triageResult!.vitals['diastolic'] ?? 0,
-        ecgSignalQuality:
-            (_triageResult!.vitals['ecg_quality'] as num?)?.toDouble() ?? 0.9,
-        rPeakDetected: true,
-        rrIntervalMs: 800,
-        batteryPercent: 90,
-      ),
+      sample:
+          draft.sample ??
+          HealthSample(
+            timestamp: DateTime.now().millisecondsSinceEpoch,
+            heartRateBpm:
+                (_triageResult!.vitals['heart_rate'] as num?)?.round() ?? 0,
+            spo2Percent: (_triageResult!.vitals['spo2'] as num?)?.round() ?? 0,
+            temperatureC:
+                (_triageResult!.vitals['temperature'] as num?)?.toDouble() ??
+                0.0,
+            estimatedGlucose: _triageResult!.vitals['glucose'] ?? 0,
+            estimatedSystolic: _triageResult!.vitals['systolic'] ?? 0,
+            estimatedDiastolic: _triageResult!.vitals['diastolic'] ?? 0,
+            ecgSignalQuality: ecgQuality,
+            rPeakDetected: false,
+            rrIntervalMs: 0,
+            batteryPercent: 100,
+            isDemo: _triageResult!.isDemo,
+          ),
       symptoms: _triageResult!.symptoms,
     );
 
@@ -1922,7 +2027,8 @@ class _TriageResultScreenState extends ConsumerState<TriageResultScreen>
     // The draft is cleared on the way out so the next household visit starts
     // empty. Leaving it would carry this patient's symptoms into the next one.
     ref.read(screeningDraftProvider.notifier).clear();
-    context.go('/home');
+    final account = ref.read(authStateProvider).account;
+    context.go(account?.role == UserRole.patient ? '/my-health' : '/home');
   }
 
   /// Says plainly whether the record reached the database.

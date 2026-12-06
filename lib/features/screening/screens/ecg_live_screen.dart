@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:swasthyasetu_ai/core/utils/l10n_extensions.dart';
 import 'package:swasthyasetu_ai/core/providers/providers.dart';
 import 'package:swasthyasetu_ai/core/services/ble_protocol.dart';
@@ -12,6 +15,7 @@ import 'package:swasthyasetu_ai/core/theme/app_theme.dart';
 import 'package:swasthyasetu_ai/core/theme/clinical_palette.dart';
 import 'package:swasthyasetu_ai/core/utils/risk_presentation.dart';
 import 'package:swasthyasetu_ai/core/widgets/index.dart';
+import 'package:swasthyasetu_ai/domain/rules/clinical_signal_analysis.dart';
 import 'package:swasthyasetu_ai/domain/rules/ecg_classifier.dart';
 import 'package:swasthyasetu_ai/features/screening/state/screening_draft.dart';
 import 'package:swasthyasetu_ai/features/screening/widgets/screening_exit_button.dart';
@@ -451,6 +455,39 @@ class _EcgLiveScreenState extends ConsumerState<EcgLiveScreen> {
           'attached to a screening still in progress.';
     }
     return null;
+  }
+
+  Future<void> _exportCsv() async {
+    if (_recording || _record.isEmpty) return;
+    final generated = _recordSource == _EcgSource.generated;
+    final csv = ClinicalSignalAnalysis.formatRawEcgCsv(
+      _record,
+      sampleRateHz: sampleRateHz,
+      isDemo: generated,
+    );
+    try {
+      final dir = await getTemporaryDirectory();
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final file = File('${dir.path}/ssai_ecg_250hz_$ts.csv');
+      await file.writeAsString(csv, flush: true);
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path)],
+          subject: 'SwasthyaSetu 250 Hz Raw ECG Dataset',
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        _saveFailed = false;
+        _saveNote = 'Exported ${_record.length} raw samples CSV.';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saveFailed = true;
+        _saveNote = 'Could not export CSV: $error';
+      });
+    }
   }
 
   Future<void> _save() async {
@@ -1054,6 +1091,12 @@ class _EcgLiveScreenState extends ConsumerState<EcgLiveScreen> {
           label: 'Save strip',
           icon: const Icon(Icons.save),
           onPressed: blocker == null ? _save : null,
+        ),
+        const SizedBox(height: 8),
+        AppOutlinedButton(
+          label: context.l10n.ecgExportCsv,
+          icon: const Icon(Icons.download_rounded),
+          onPressed: (!_recording && _record.isNotEmpty) ? _exportCsv : null,
         ),
         if (blocker != null) _note(blocker),
         if (_saveNote != null)

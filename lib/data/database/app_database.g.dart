@@ -45,6 +45,39 @@ class $PatientsTable extends Patients
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _heightCmMeta = const VerificationMeta(
+    'heightCm',
+  );
+  @override
+  late final GeneratedColumn<double> heightCm = GeneratedColumn<double>(
+    'height_cm',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _weightKgMeta = const VerificationMeta(
+    'weightKg',
+  );
+  @override
+  late final GeneratedColumn<double> weightKg = GeneratedColumn<double>(
+    'weight_kg',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _problemsMeta = const VerificationMeta(
+    'problems',
+  );
+  @override
+  late final GeneratedColumn<String> problems = GeneratedColumn<String>(
+    'problems',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _locationMeta = const VerificationMeta(
     'location',
   );
@@ -152,6 +185,9 @@ class $PatientsTable extends Patients
     name,
     age,
     sex,
+    heightCm,
+    weightKg,
+    problems,
     location,
     phone,
     notes,
@@ -202,6 +238,24 @@ class $PatientsTable extends Patients
       );
     } else if (isInserting) {
       context.missing(_sexMeta);
+    }
+    if (data.containsKey('height_cm')) {
+      context.handle(
+        _heightCmMeta,
+        heightCm.isAcceptableOrUnknown(data['height_cm']!, _heightCmMeta),
+      );
+    }
+    if (data.containsKey('weight_kg')) {
+      context.handle(
+        _weightKgMeta,
+        weightKg.isAcceptableOrUnknown(data['weight_kg']!, _weightKgMeta),
+      );
+    }
+    if (data.containsKey('problems')) {
+      context.handle(
+        _problemsMeta,
+        problems.isAcceptableOrUnknown(data['problems']!, _problemsMeta),
+      );
     }
     if (data.containsKey('location')) {
       context.handle(
@@ -290,6 +344,18 @@ class $PatientsTable extends Patients
         DriftSqlType.string,
         data['${effectivePrefix}sex'],
       )!,
+      heightCm: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}height_cm'],
+      ),
+      weightKg: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}weight_kg'],
+      ),
+      problems: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}problems'],
+      ),
       location: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}location'],
@@ -340,6 +406,9 @@ class PatientRow extends DataClass implements Insertable<PatientRow> {
   final String name;
   final int age;
   final String sex;
+  final double? heightCm;
+  final double? weightKg;
+  final String? problems;
   final String? location;
   final String? phone;
   final String? notes;
@@ -358,6 +427,9 @@ class PatientRow extends DataClass implements Insertable<PatientRow> {
     required this.name,
     required this.age,
     required this.sex,
+    this.heightCm,
+    this.weightKg,
+    this.problems,
     this.location,
     this.phone,
     this.notes,
@@ -375,6 +447,15 @@ class PatientRow extends DataClass implements Insertable<PatientRow> {
     map['name'] = Variable<String>(name);
     map['age'] = Variable<int>(age);
     map['sex'] = Variable<String>(sex);
+    if (!nullToAbsent || heightCm != null) {
+      map['height_cm'] = Variable<double>(heightCm);
+    }
+    if (!nullToAbsent || weightKg != null) {
+      map['weight_kg'] = Variable<double>(weightKg);
+    }
+    if (!nullToAbsent || problems != null) {
+      map['problems'] = Variable<String>(problems);
+    }
     if (!nullToAbsent || location != null) {
       map['location'] = Variable<String>(location);
     }
@@ -401,6 +482,15 @@ class PatientRow extends DataClass implements Insertable<PatientRow> {
       name: Value(name),
       age: Value(age),
       sex: Value(sex),
+      heightCm: heightCm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(heightCm),
+      weightKg: weightKg == null && nullToAbsent
+          ? const Value.absent()
+          : Value(weightKg),
+      problems: problems == null && nullToAbsent
+          ? const Value.absent()
+          : Value(problems),
       location: location == null && nullToAbsent
           ? const Value.absent()
           : Value(location),
@@ -431,6 +521,9 @@ class PatientRow extends DataClass implements Insertable<PatientRow> {
       name: serializer.fromJson<String>(json['name']),
       age: serializer.fromJson<int>(json['age']),
       sex: serializer.fromJson<String>(json['sex']),
+      heightCm: serializer.fromJson<double?>(json['heightCm']),
+      weightKg: serializer.fromJson<double?>(json['weightKg']),
+      problems: serializer.fromJson<String?>(json['problems']),
       location: serializer.fromJson<String?>(json['location']),
       phone: serializer.fromJson<String?>(json['phone']),
       notes: serializer.fromJson<String?>(json['notes']),
@@ -452,6 +545,9 @@ class PatientRow extends DataClass implements Insertable<PatientRow> {
       'name': serializer.toJson<String>(name),
       'age': serializer.toJson<int>(age),
       'sex': serializer.toJson<String>(sex),
+      'heightCm': serializer.toJson<double?>(heightCm),
+      'weightKg': serializer.toJson<double?>(weightKg),
+      'problems': serializer.toJson<String?>(problems),
       'location': serializer.toJson<String?>(location),
       'phone': serializer.toJson<String?>(phone),
       'notes': serializer.toJson<String?>(notes),
@@ -469,6 +565,9 @@ class PatientRow extends DataClass implements Insertable<PatientRow> {
     String? name,
     int? age,
     String? sex,
+    Value<double?> heightCm = const Value.absent(),
+    Value<double?> weightKg = const Value.absent(),
+    Value<String?> problems = const Value.absent(),
     Value<String?> location = const Value.absent(),
     Value<String?> phone = const Value.absent(),
     Value<String?> notes = const Value.absent(),
@@ -483,6 +582,9 @@ class PatientRow extends DataClass implements Insertable<PatientRow> {
     name: name ?? this.name,
     age: age ?? this.age,
     sex: sex ?? this.sex,
+    heightCm: heightCm.present ? heightCm.value : this.heightCm,
+    weightKg: weightKg.present ? weightKg.value : this.weightKg,
+    problems: problems.present ? problems.value : this.problems,
     location: location.present ? location.value : this.location,
     phone: phone.present ? phone.value : this.phone,
     notes: notes.present ? notes.value : this.notes,
@@ -501,6 +603,9 @@ class PatientRow extends DataClass implements Insertable<PatientRow> {
       name: data.name.present ? data.name.value : this.name,
       age: data.age.present ? data.age.value : this.age,
       sex: data.sex.present ? data.sex.value : this.sex,
+      heightCm: data.heightCm.present ? data.heightCm.value : this.heightCm,
+      weightKg: data.weightKg.present ? data.weightKg.value : this.weightKg,
+      problems: data.problems.present ? data.problems.value : this.problems,
       location: data.location.present ? data.location.value : this.location,
       phone: data.phone.present ? data.phone.value : this.phone,
       notes: data.notes.present ? data.notes.value : this.notes,
@@ -528,6 +633,9 @@ class PatientRow extends DataClass implements Insertable<PatientRow> {
           ..write('name: $name, ')
           ..write('age: $age, ')
           ..write('sex: $sex, ')
+          ..write('heightCm: $heightCm, ')
+          ..write('weightKg: $weightKg, ')
+          ..write('problems: $problems, ')
           ..write('location: $location, ')
           ..write('phone: $phone, ')
           ..write('notes: $notes, ')
@@ -547,6 +655,9 @@ class PatientRow extends DataClass implements Insertable<PatientRow> {
     name,
     age,
     sex,
+    heightCm,
+    weightKg,
+    problems,
     location,
     phone,
     notes,
@@ -565,6 +676,9 @@ class PatientRow extends DataClass implements Insertable<PatientRow> {
           other.name == this.name &&
           other.age == this.age &&
           other.sex == this.sex &&
+          other.heightCm == this.heightCm &&
+          other.weightKg == this.weightKg &&
+          other.problems == this.problems &&
           other.location == this.location &&
           other.phone == this.phone &&
           other.notes == this.notes &&
@@ -581,6 +695,9 @@ class PatientsCompanion extends UpdateCompanion<PatientRow> {
   final Value<String> name;
   final Value<int> age;
   final Value<String> sex;
+  final Value<double?> heightCm;
+  final Value<double?> weightKg;
+  final Value<String?> problems;
   final Value<String?> location;
   final Value<String?> phone;
   final Value<String?> notes;
@@ -596,6 +713,9 @@ class PatientsCompanion extends UpdateCompanion<PatientRow> {
     this.name = const Value.absent(),
     this.age = const Value.absent(),
     this.sex = const Value.absent(),
+    this.heightCm = const Value.absent(),
+    this.weightKg = const Value.absent(),
+    this.problems = const Value.absent(),
     this.location = const Value.absent(),
     this.phone = const Value.absent(),
     this.notes = const Value.absent(),
@@ -612,6 +732,9 @@ class PatientsCompanion extends UpdateCompanion<PatientRow> {
     required String name,
     required int age,
     required String sex,
+    this.heightCm = const Value.absent(),
+    this.weightKg = const Value.absent(),
+    this.problems = const Value.absent(),
     this.location = const Value.absent(),
     this.phone = const Value.absent(),
     this.notes = const Value.absent(),
@@ -632,6 +755,9 @@ class PatientsCompanion extends UpdateCompanion<PatientRow> {
     Expression<String>? name,
     Expression<int>? age,
     Expression<String>? sex,
+    Expression<double>? heightCm,
+    Expression<double>? weightKg,
+    Expression<String>? problems,
     Expression<String>? location,
     Expression<String>? phone,
     Expression<String>? notes,
@@ -648,6 +774,9 @@ class PatientsCompanion extends UpdateCompanion<PatientRow> {
       if (name != null) 'name': name,
       if (age != null) 'age': age,
       if (sex != null) 'sex': sex,
+      if (heightCm != null) 'height_cm': heightCm,
+      if (weightKg != null) 'weight_kg': weightKg,
+      if (problems != null) 'problems': problems,
       if (location != null) 'location': location,
       if (phone != null) 'phone': phone,
       if (notes != null) 'notes': notes,
@@ -666,6 +795,9 @@ class PatientsCompanion extends UpdateCompanion<PatientRow> {
     Value<String>? name,
     Value<int>? age,
     Value<String>? sex,
+    Value<double?>? heightCm,
+    Value<double?>? weightKg,
+    Value<String?>? problems,
     Value<String?>? location,
     Value<String?>? phone,
     Value<String?>? notes,
@@ -682,6 +814,9 @@ class PatientsCompanion extends UpdateCompanion<PatientRow> {
       name: name ?? this.name,
       age: age ?? this.age,
       sex: sex ?? this.sex,
+      heightCm: heightCm ?? this.heightCm,
+      weightKg: weightKg ?? this.weightKg,
+      problems: problems ?? this.problems,
       location: location ?? this.location,
       phone: phone ?? this.phone,
       notes: notes ?? this.notes,
@@ -709,6 +844,15 @@ class PatientsCompanion extends UpdateCompanion<PatientRow> {
     }
     if (sex.present) {
       map['sex'] = Variable<String>(sex.value);
+    }
+    if (heightCm.present) {
+      map['height_cm'] = Variable<double>(heightCm.value);
+    }
+    if (weightKg.present) {
+      map['weight_kg'] = Variable<double>(weightKg.value);
+    }
+    if (problems.present) {
+      map['problems'] = Variable<String>(problems.value);
     }
     if (location.present) {
       map['location'] = Variable<String>(location.value);
@@ -750,6 +894,9 @@ class PatientsCompanion extends UpdateCompanion<PatientRow> {
           ..write('name: $name, ')
           ..write('age: $age, ')
           ..write('sex: $sex, ')
+          ..write('heightCm: $heightCm, ')
+          ..write('weightKg: $weightKg, ')
+          ..write('problems: $problems, ')
           ..write('location: $location, ')
           ..write('phone: $phone, ')
           ..write('notes: $notes, ')
@@ -7748,6 +7895,9 @@ typedef $$PatientsTableCreateCompanionBuilder =
       required String name,
       required int age,
       required String sex,
+      Value<double?> heightCm,
+      Value<double?> weightKg,
+      Value<String?> problems,
       Value<String?> location,
       Value<String?> phone,
       Value<String?> notes,
@@ -7765,6 +7915,9 @@ typedef $$PatientsTableUpdateCompanionBuilder =
       Value<String> name,
       Value<int> age,
       Value<String> sex,
+      Value<double?> heightCm,
+      Value<double?> weightKg,
+      Value<String?> problems,
       Value<String?> location,
       Value<String?> phone,
       Value<String?> notes,
@@ -7826,6 +7979,21 @@ class $$PatientsTableFilterComposer
 
   ColumnFilters<String> get sex => $composableBuilder(
     column: $table.sex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get heightCm => $composableBuilder(
+    column: $table.heightCm,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get weightKg => $composableBuilder(
+    column: $table.weightKg,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get problems => $composableBuilder(
+    column: $table.problems,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -7929,6 +8097,21 @@ class $$PatientsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<double> get heightCm => $composableBuilder(
+    column: $table.heightCm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get weightKg => $composableBuilder(
+    column: $table.weightKg,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get problems => $composableBuilder(
+    column: $table.problems,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get location => $composableBuilder(
     column: $table.location,
     builder: (column) => ColumnOrderings(column),
@@ -7995,6 +8178,15 @@ class $$PatientsTableAnnotationComposer
 
   GeneratedColumn<String> get sex =>
       $composableBuilder(column: $table.sex, builder: (column) => column);
+
+  GeneratedColumn<double> get heightCm =>
+      $composableBuilder(column: $table.heightCm, builder: (column) => column);
+
+  GeneratedColumn<double> get weightKg =>
+      $composableBuilder(column: $table.weightKg, builder: (column) => column);
+
+  GeneratedColumn<String> get problems =>
+      $composableBuilder(column: $table.problems, builder: (column) => column);
 
   GeneratedColumn<String> get location =>
       $composableBuilder(column: $table.location, builder: (column) => column);
@@ -8089,6 +8281,9 @@ class $$PatientsTableTableManager
                 Value<String> name = const Value.absent(),
                 Value<int> age = const Value.absent(),
                 Value<String> sex = const Value.absent(),
+                Value<double?> heightCm = const Value.absent(),
+                Value<double?> weightKg = const Value.absent(),
+                Value<String?> problems = const Value.absent(),
                 Value<String?> location = const Value.absent(),
                 Value<String?> phone = const Value.absent(),
                 Value<String?> notes = const Value.absent(),
@@ -8104,6 +8299,9 @@ class $$PatientsTableTableManager
                 name: name,
                 age: age,
                 sex: sex,
+                heightCm: heightCm,
+                weightKg: weightKg,
+                problems: problems,
                 location: location,
                 phone: phone,
                 notes: notes,
@@ -8121,6 +8319,9 @@ class $$PatientsTableTableManager
                 required String name,
                 required int age,
                 required String sex,
+                Value<double?> heightCm = const Value.absent(),
+                Value<double?> weightKg = const Value.absent(),
+                Value<String?> problems = const Value.absent(),
                 Value<String?> location = const Value.absent(),
                 Value<String?> phone = const Value.absent(),
                 Value<String?> notes = const Value.absent(),
@@ -8136,6 +8337,9 @@ class $$PatientsTableTableManager
                 name: name,
                 age: age,
                 sex: sex,
+                heightCm: heightCm,
+                weightKg: weightKg,
+                problems: problems,
                 location: location,
                 phone: phone,
                 notes: notes,

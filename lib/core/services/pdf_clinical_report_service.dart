@@ -55,7 +55,12 @@ class PdfClinicalReportService {
     final dateStr = DateFormat(
       'dd MMM yyyy, hh:mm a',
     ).format(screening.timestamp);
-    final isHighRisk = screening.riskLevel == 'high';
+    final band = screening.riskLevel.toUpperCase();
+    final isHighRisk = band == 'RED';
+    final isYellowRisk = band == 'YELLOW';
+    final shortId = screening.id.length > 8
+        ? screening.id.substring(0, 8)
+        : screening.id;
 
     pdf.addPage(
       pw.Page(
@@ -207,7 +212,7 @@ class PdfClinicalReportService {
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
                         pw.Text(
-                          'ABHA ID: ${patient.notes?.contains('ABHA:') == true ? patient.notes!.split('ABHA:').last.trim() : '91-8421-9034-7712'}',
+                          'ABHA ID: ${patient.notes?.contains('ABHA:') == true ? patient.notes!.split('ABHA:').last.trim() : 'Not linked'}',
                           style: const pw.TextStyle(
                             fontWeight: pw.FontWeight.bold,
                             fontSize: 10,
@@ -216,7 +221,7 @@ class PdfClinicalReportService {
                         ),
                         pw.SizedBox(height: 2),
                         pw.Text(
-                          'Screening ID: ${screening.id.substring(0, 8)}',
+                          'Screening ID: $shortId',
                           style: const pw.TextStyle(fontSize: 9),
                         ),
                         pw.SizedBox(height: 2),
@@ -262,30 +267,49 @@ class PdfClinicalReportService {
                   pw.TableRow(
                     children: [
                       _buildTableCell('Heart Rate (Pulse)'),
-                      _buildTableCell('${screening.heartRate} bpm'),
+                      _buildTableCell(
+                        screening.heartRate > 0
+                            ? '${screening.heartRate} bpm'
+                            : '—',
+                      ),
                       _buildTableCell('60 - 100 bpm'),
                       _buildTableCell(
-                        screening.heartRate > 100
-                            ? 'Tachycardia'
-                            : (screening.heartRate < 55
-                                  ? 'Bradycardia'
-                                  : 'Normal'),
-                        color: screening.heartRate > 100
-                            ? PdfColors.red700
-                            : PdfColors.green800,
+                        screening.heartRate <= 0
+                            ? 'Not recorded'
+                            : (screening.heartRate > 100
+                                  ? 'Tachycardia'
+                                  : (screening.heartRate < 55
+                                        ? 'Bradycardia'
+                                        : 'Normal')),
+                        color: screening.heartRate <= 0
+                            ? PdfColors.grey700
+                            : (screening.heartRate > 100 ||
+                                      screening.heartRate < 55
+                                  ? PdfColors.red700
+                                  : PdfColors.green800),
                       ),
                     ],
                   ),
                   pw.TableRow(
                     children: [
                       _buildTableCell('Blood Oxygen (SpO2)'),
-                      _buildTableCell('${screening.spo2} %'),
+                      _buildTableCell(
+                        screening.spo2 > 0 ? '${screening.spo2} %' : '—',
+                      ),
                       _buildTableCell('95 - 100 %'),
                       _buildTableCell(
-                        screening.spo2 < 92 ? 'Hypoxemia' : 'Normal',
-                        color: screening.spo2 < 92
-                            ? PdfColors.red700
-                            : PdfColors.green800,
+                        screening.spo2 <= 0
+                            ? 'Not recorded'
+                            : (screening.spo2 < 92
+                                  ? 'Hypoxemia'
+                                  : (screening.spo2 < 95
+                                        ? 'Below normal'
+                                        : 'Normal')),
+                        color: screening.spo2 <= 0
+                            ? PdfColors.grey700
+                            : (screening.spo2 < 92
+                                  ? PdfColors.red700
+                                  : PdfColors.green800),
                       ),
                     ],
                   ),
@@ -293,16 +317,22 @@ class PdfClinicalReportService {
                     children: [
                       _buildTableCell('Body Temperature'),
                       _buildTableCell(
-                        '${screening.temperature.toStringAsFixed(1)} C',
+                        screening.temperature > 0
+                            ? '${screening.temperature.toStringAsFixed(1)} C'
+                            : '—',
                       ),
                       _buildTableCell('36.1 - 37.2 C'),
                       _buildTableCell(
-                        screening.temperature >= 38.0
-                            ? 'Febrile / Fever'
-                            : 'Normal',
-                        color: screening.temperature >= 38.0
-                            ? PdfColors.orange800
-                            : PdfColors.green800,
+                        screening.temperature <= 0
+                            ? 'Not recorded'
+                            : (screening.temperature >= 38.0
+                                  ? 'Febrile / Fever'
+                                  : 'Normal'),
+                        color: screening.temperature <= 0
+                            ? PdfColors.grey700
+                            : (screening.temperature >= 38.0
+                                  ? PdfColors.orange800
+                                  : PdfColors.green800),
                       ),
                     ],
                   ),
@@ -353,7 +383,7 @@ class PdfClinicalReportService {
 
               // 4. Lead II ECG Rhythm Strip Representation
               pw.Text(
-                '3. LEAD II ECG WAVEFORM STRIP (25 mm/s, 10 mm/mV Calibration)',
+                '3. SINGLE-LEAD ECG RHYTHM SUMMARY (Lead I Screening)',
                 style: const pw.TextStyle(
                   fontSize: 10,
                   fontWeight: pw.FontWeight.bold,
@@ -362,41 +392,21 @@ class PdfClinicalReportService {
               ),
               pw.SizedBox(height: 4),
               pw.Container(
-                height: 60,
                 width: double.infinity,
                 decoration: pw.BoxDecoration(
-                  border: pw.Border.all(color: PdfColors.teal800, width: 1.0),
-                  color: PdfColors.grey900,
+                  border: pw.Border.all(color: PdfColors.grey300, width: 0.8),
+                  color: PdfColors.grey100,
                 ),
-                padding: const pw.EdgeInsets.all(6),
-                child: pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: pw.CrossAxisAlignment.center,
-                  children: [
-                    pw.Text(
-                      'II',
-                      style: const pw.TextStyle(
-                        color: PdfColors.greenAccent,
-                        fontSize: 10,
-                        fontWeight: pw.FontWeight.bold,
-                      ),
-                    ),
-                    pw.Text(
-                      '-^v^--^v^--^v^--^v^--^v^--^v^--^v^--^v^--^v^--^v^-',
-                      style: const pw.TextStyle(
-                        color: PdfColors.greenAccent,
-                        fontSize: 13,
-                        letterSpacing: 1.2,
-                      ),
-                    ),
-                    pw.Text(
-                      '25mm/s 10mm/mV',
-                      style: const pw.TextStyle(
-                        color: PdfColors.white,
-                        fontSize: 8,
-                      ),
-                    ),
-                  ],
+                padding: const pw.EdgeInsets.all(8),
+                child: pw.Text(
+                  screening.ecgQualityScore > 0
+                      ? 'Rhythm: ${screening.ecgRhythm} | Signal Quality: ${(screening.ecgQualityScore * 100).round()}%'
+                            '${screening.rrIntervalMs > 0 ? ' | Mean RR: ${screening.rrIntervalMs} ms' : ''}'
+                      : 'ECG waveform strip not captured for this screening (—). Single-lead screening does not replace a diagnostic 12-lead ECG.',
+                  style: const pw.TextStyle(
+                    fontSize: 9,
+                    color: PdfColors.grey800,
+                  ),
                 ),
               ),
 
@@ -416,9 +426,15 @@ class PdfClinicalReportService {
                 padding: const pw.EdgeInsets.all(8),
                 decoration: pw.BoxDecoration(
                   border: pw.Border.all(
-                    color: isHighRisk ? PdfColors.red300 : PdfColors.green300,
+                    color: isHighRisk
+                        ? PdfColors.red300
+                        : (isYellowRisk
+                              ? PdfColors.orange300
+                              : PdfColors.green300),
                   ),
-                  color: isHighRisk ? PdfColors.red50 : PdfColors.green50,
+                  color: isHighRisk
+                      ? PdfColors.red50
+                      : (isYellowRisk ? PdfColors.orange50 : PdfColors.green50),
                   borderRadius: const pw.BorderRadius.all(
                     pw.Radius.circular(4),
                   ),
@@ -427,12 +443,14 @@ class PdfClinicalReportService {
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: [
                     pw.Text(
-                      'Triage Risk Score: ${screening.riskScore} / 100  |  Category: ${screening.riskLevel.toUpperCase()}',
+                      'Triage Risk Score: ${screening.riskScore} / 100  |  Category: $band',
                       style: pw.TextStyle(
                         fontWeight: pw.FontWeight.bold,
                         color: isHighRisk
                             ? PdfColors.red900
-                            : PdfColors.green900,
+                            : (isYellowRisk
+                                  ? PdfColors.orange900
+                                  : PdfColors.green900),
                         fontSize: 10,
                       ),
                     ),
@@ -447,7 +465,7 @@ class PdfClinicalReportService {
                       )
                     else
                       pw.Text(
-                        'No critical alert rules triggered. Patient hemodynamically stable.',
+                        'No threshold alert rules triggered; clinical verification required.',
                         style: const pw.TextStyle(
                           fontSize: 9,
                           color: PdfColors.grey800,
@@ -518,7 +536,7 @@ class PdfClinicalReportService {
               pw.SizedBox(height: 6),
               pw.Center(
                 child: pw.Text(
-                  'Generated offline via SwasthyaSetu AI · Ayushman Bharat Digital Mission compliant tele-triage',
+                  'Screening tool only — not a medical diagnosis · Confirm with clinician · Offline SwasthyaSetu AI',
                   style: const pw.TextStyle(
                     fontSize: 7.5,
                     color: PdfColors.grey500,
@@ -546,8 +564,11 @@ class PdfClinicalReportService {
 
     final tempDir = await getTemporaryDirectory();
     final sanitizedName = patient.name.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
+    final fileShortId = screening.id.length > 6
+        ? screening.id.substring(0, 6)
+        : screening.id;
     final filePath =
-        '${tempDir.path}/Referral_Slip_${sanitizedName}_${screening.id.substring(0, 6)}.pdf';
+        '${tempDir.path}/Referral_Slip_${sanitizedName}_$fileShortId.pdf';
     final file = File(filePath);
     await file.writeAsBytes(pdfBytes, flush: true);
 

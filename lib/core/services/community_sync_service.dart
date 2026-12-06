@@ -152,7 +152,6 @@ class CommunityHotspotCluster {
   final double latitude;
   final double longitude;
   final int redCount;
-  final int orangeCount;
   final int yellowCount;
   final int greenCount;
   final Map<String, int> categoryCounts;
@@ -164,7 +163,6 @@ class CommunityHotspotCluster {
     required this.latitude,
     required this.longitude,
     required this.redCount,
-    required this.orangeCount,
     required this.yellowCount,
     required this.greenCount,
     required this.categoryCounts,
@@ -172,7 +170,7 @@ class CommunityHotspotCluster {
     required this.locationLabel,
   });
 
-  int get totalScreenings => redCount + orangeCount + yellowCount + greenCount;
+  int get totalScreenings => redCount + yellowCount + greenCount;
 
   String get dominantCategory {
     if (categoryCounts.isEmpty) return 'general';
@@ -189,7 +187,6 @@ class CommunityHotspotCluster {
 
   String get primaryRiskBand {
     if (redCount > 0) return 'RED';
-    if (orangeCount > 0) return 'ORANGE';
     if (yellowCount > 0) return 'YELLOW';
     return 'GREEN';
   }
@@ -226,7 +223,7 @@ class CommunitySyncService {
               s.contains('asthma') ||
               s.contains('smoke'),
         ) ||
-        (spo2 != null && spo2 < 93.0)) {
+        (spo2 != null && spo2 > 0 && spo2 < 93.0)) {
       return 'respiratory';
     }
 
@@ -236,7 +233,9 @@ class CommunitySyncService {
               s.contains('palpitation') ||
               s.contains('dizziness'),
         ) ||
-        (heartRate != null && (heartRate > 115 || heartRate < 50))) {
+        (heartRate != null &&
+            heartRate > 0 &&
+            (heartRate > 115 || heartRate < 50))) {
       return 'cardiac';
     }
 
@@ -269,8 +268,13 @@ class CommunitySyncService {
       temperature: screening.temperature,
     );
 
+    final upperRisk = screening.riskLevel.toUpperCase();
+    final normalizedRisk = upperRisk == 'RED'
+        ? 'RED'
+        : (upperRisk == 'YELLOW' || upperRisk == 'ORANGE' ? 'YELLOW' : 'GREEN');
+
     return CommunityAggregateRecord(
-      riskBand: screening.riskLevel.toLowerCase(),
+      riskBand: normalizedRisk,
       category: category,
       geohashTruncated: geohash,
       timeBucket: deriveHourBucket(screening.timestamp),
@@ -301,8 +305,7 @@ class CommunitySyncService {
         latitude: 23.23,
         longitude: 87.07,
         redCount: 1,
-        orangeCount: 6,
-        yellowCount: 8,
+        yellowCount: 14,
         greenCount: 15,
         categoryCounts: {'heat': 12, 'general': 18},
         isDemo: true,
@@ -313,8 +316,7 @@ class CommunitySyncService {
         latitude: 23.62,
         longitude: 87.12,
         redCount: 4,
-        orangeCount: 5,
-        yellowCount: 6,
+        yellowCount: 11,
         greenCount: 9,
         categoryCounts: {'respiratory': 14, 'general': 10},
         isDemo: true,
@@ -325,8 +327,7 @@ class CommunitySyncService {
         latitude: 23.52,
         longitude: 87.31,
         redCount: 2,
-        orangeCount: 4,
-        yellowCount: 7,
+        yellowCount: 11,
         greenCount: 20,
         categoryCounts: {'cardiac': 8, 'heat': 3, 'general': 22},
         isDemo: true,
@@ -337,8 +338,7 @@ class CommunitySyncService {
         latitude: 23.24,
         longitude: 87.86,
         redCount: 0,
-        orangeCount: 1,
-        yellowCount: 5,
+        yellowCount: 6,
         greenCount: 28,
         categoryCounts: {'general': 30, 'respiratory': 4},
         isDemo: true,
@@ -361,10 +361,10 @@ class CommunitySyncService {
     for (final rec in _localQueue) {
       final center = GeohashHelper.decode(rec.geohashTruncated);
       if (center != null) {
-        final isRed = rec.riskBand == 'red';
-        final isOrange = rec.riskBand == 'orange';
-        final isYellow = rec.riskBand == 'yellow';
-        final isGreen = rec.riskBand == 'green';
+        final band = rec.riskBand.toUpperCase();
+        final isRed = band == 'RED';
+        final isYellow = band == 'YELLOW' || band == 'ORANGE';
+        final isGreen = band == 'GREEN';
 
         clusters.add(
           CommunityHotspotCluster(
@@ -372,7 +372,6 @@ class CommunitySyncService {
             latitude: center.$1,
             longitude: center.$2,
             redCount: isRed ? 1 : 0,
-            orangeCount: isOrange ? 1 : 0,
             yellowCount: isYellow ? 1 : 0,
             greenCount: isGreen ? 1 : 0,
             categoryCounts: {rec.category: 1},

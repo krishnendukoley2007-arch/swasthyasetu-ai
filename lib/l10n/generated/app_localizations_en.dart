@@ -904,6 +904,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsTesting => 'Testing.';
 
   @override
+  String get settingsTestKey => 'Test key';
+
+  @override
   String get settingsCancelWindowBody2 =>
       'A detected fall waits this long before the SOS goes out, so a dropped phone does not alarm the family.';
 
@@ -1003,4 +1006,169 @@ class AppLocalizationsEn extends AppLocalizations {
   String settingsMonthsAgo(int months) {
     return '$months months ago';
   }
+
+  @override
+  String get virtualHwConsoleTitle => 'Virtual ESP32 Hardware';
+
+  @override
+  String get virtualHwEmulatorButton => 'Virtual ESP32 Hardware Emulator';
+
+  @override
+  String get virtualHwConsoleButton => 'Virtual ESP32 Hardware Console';
+
+  @override
+  String get virtualHwBannerTitle => 'VIRTUAL HARDWARE — DEMO ONLY';
+
+  @override
+  String get virtualHwBannerBody =>
+      'Streams real 20-byte telemetry/ECG and 16-byte status packets through the protocol parser. Every sample stays tagged isDemo=true and isolated from clinical statistics.';
+
+  @override
+  String get virtualHwEnableToggle => 'Enable Virtual ESP32 Link';
+
+  @override
+  String get virtualHwPausedSubtitle =>
+      'Paused — toggle on to drive live screening without hardware';
+
+  @override
+  String virtualHwActiveSubtitle(String mode, int tx, int seq) {
+    return 'Mode: $mode | Tx: $tx | ECG Seq: $seq';
+  }
+
+  @override
+  String get virtualHwOpenScreening => 'Open Screening with Virtual Board';
+
+  @override
+  String get virtualHwScenarioHeading => 'Clinical Scenario & Signal Profile';
+
+  @override
+  String get virtualHwScenarioLabel => 'Patient Scenario';
+
+  @override
+  String get virtualHwEcgProfileLabel => 'ECG Signal / Noise Profile';
+
+  @override
+  String get virtualHwCommandHeading => 'Firmware Command & Fault Injection';
+
+  @override
+  String get virtualHwCmdEcg => '0x02 ECG';
+
+  @override
+  String get virtualHwCmdSpo2 => '0x01 SpO2';
+
+  @override
+  String get virtualHwCmdDual => '0x04 Dual';
+
+  @override
+  String get virtualHwCmdIdle => '0x00 Idle';
+
+  @override
+  String get virtualHwFaultLeadOff => 'AD8232 Lead-Off Fault';
+
+  @override
+  String get virtualHwFaultFingerOff => 'MAX30102 Finger-Off';
+
+  @override
+  String get virtualHwFaultLowPerf => 'Low Optical Perfusion (PI < 0.1%)';
+
+  @override
+  String get virtualHwFaultCharger => 'TP4056 Charger Connected (Blocks ECG)';
+
+  @override
+  String get virtualHwTriggerFall => 'Trigger Fall (0x02)';
+
+  @override
+  String get virtualHwTriggerStorm => 'Storm -4.2 hPa';
+
+  @override
+  String get virtualHwDropFrames => 'Drop 2 ECG Frames';
+
+  @override
+  String virtualHwLastEvent(String note) {
+    return 'Last event: $note';
+  }
+
+  @override
+  String get virtualHwWireHeading => 'Binary Wire Inspector';
+
+  @override
+  String get virtualHwTelemetryLabel => '0x01 Telemetry (20B):';
+
+  @override
+  String get virtualHwStatusLabel => '0x03 Status / ENV (16B):';
+
+  @override
+  String get virtualHwNoFrames => 'No frames emitted yet';
+
+  @override
+  String get settingsSpo2Calibration => 'SpO₂ calibration';
+
+  @override
+  String get settingsSpo2Uncalibrated =>
+      'Factory Maxim curve (uncalibrated — 1.00x / 0.0%)';
+
+  @override
+  String settingsSpo2Calibrated(String scale, String offset) {
+    return 'Scale ${scale}x, offset $offset% (unverified unless paired with clinical oximeter)';
+  }
+
+  @override
+  String get settingsResetToFactory => 'Reset to factory curve';
+
+  @override
+  String get ecgExportCsv => 'Export 250 Hz CSV';
+
+  @override
+  String get ecgNoiseHoldStill =>
+      'Noise or motion detected — hold still and check leads/finger contact';
+
+  @override
+  String get patientFullName => 'Full Name';
+
+  @override
+  String get patientFullNameHint => 'e.g. Sunita Devi';
+
+  @override
+  String get patientAgeYears => 'Age (years)';
+
+  @override
+  String get patientSex => 'Sex';
+
+  @override
+  String get patientHeightOptional => 'Height cm (Optional)';
+
+  @override
+  String get patientWeightOptional => 'Weight kg (Optional)';
+
+  @override
+  String get patientKnownConditionsOptional => 'Known Conditions (Optional)';
+
+  @override
+  String get patientKnownConditionsHint => 'Select any chronic conditions';
+
+  @override
+  String get patientProblemsOptional =>
+      'Current / Previous Problems (Optional)';
+
+  @override
+  String get patientProblemsHint =>
+      'e.g. chest discomfort on walking, cough for 4 days...';
+
+  @override
+  String get patientLocationOptional => 'Location (Optional)';
+
+  @override
+  String get patientPhoneOptional => 'Phone (Optional)';
+
+  @override
+  String get patientNotesOptional => 'Additional Notes (Optional)';
+
+  @override
+  String get patientRegisterButton => 'Register Patient';
+
+  @override
+  String get patientBodyProfile => 'Body profile';
+
+  @override
+  String get patientReportedProblems => 'Reported problems';
 }

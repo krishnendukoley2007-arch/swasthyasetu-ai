@@ -306,7 +306,6 @@ class OvernightAnalysisEngine {
     final totalDuration = endTime.difference(startTime);
     final isDemoSession = points.any((p) => p.isDemo);
 
-    final validPoints = points.where((p) => p.isValidContact).toList();
     final validHrPoints = points.where((p) => p.hasValidHr).toList();
     final validSpo2Points = points.where((p) => p.hasValidSpo2).toList();
 
@@ -545,11 +544,11 @@ class OvernightAnalysisEngine {
       }
     }
 
-    // 5. Autonomic HRV from RR-intervals
-    final rrList = validHrPoints
+    // 5. Autonomic HRV from RR-intervals (preserve 1:1 point timestamps)
+    final rrPoints = validHrPoints
         .where((p) => p.rrIntervalMs >= 350 && p.rrIntervalMs <= 2500)
-        .map((p) => p.rrIntervalMs)
         .toList();
+    final rrList = rrPoints.map((p) => p.rrIntervalMs).toList();
 
     int sdnn = 0;
     int rmssd = 0;
@@ -569,7 +568,7 @@ class OvernightAnalysisEngine {
               events.any(
                 (e) =>
                     e.type == OvernightIssueType.arrhythmiaPause &&
-                    validPoints[i].timestamp
+                    rrPoints[i].timestamp
                             .difference(e.timestamp)
                             .inSeconds
                             .abs() <
@@ -578,7 +577,7 @@ class OvernightAnalysisEngine {
           if (!isDupPause) {
             events.add(
               OvernightIssueEvent(
-                timestamp: validPoints[i].timestamp,
+                timestamp: rrPoints[i].timestamp,
                 type: OvernightIssueType.arrhythmiaPause,
                 title: 'Cardiac Rhythm Pause (>2.0s)',
                 description: 'R-R interval extended to ${rrList[i]} ms.',
@@ -595,13 +594,13 @@ class OvernightAnalysisEngine {
               events.any(
                 (e) =>
                     e.type == OvernightIssueType.ectopicBeat &&
-                    (validPoints[i].timestamp
+                    (rrPoints[i].timestamp
                                 .difference(e.timestamp)
                                 .inSeconds
                                 .abs() <
                             3 ||
                         (e.value == rrList[i].toDouble() &&
-                            validPoints[i].timestamp
+                            rrPoints[i].timestamp
                                     .difference(e.timestamp)
                                     .inSeconds
                                     .abs() <
@@ -610,7 +609,7 @@ class OvernightAnalysisEngine {
           if (!isDupEctopic) {
             events.add(
               OvernightIssueEvent(
-                timestamp: validPoints[i].timestamp,
+                timestamp: rrPoints[i].timestamp,
                 type: OvernightIssueType.ectopicBeat,
                 title: 'Premature Ectopic Beat',
                 description:

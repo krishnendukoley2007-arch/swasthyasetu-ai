@@ -33,13 +33,13 @@ class PatientProfileScreen extends ConsumerWidget {
         ),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
-          tooltip: 'Back',
+          tooltip: context.l10n.actionBack,
           onPressed: () => context.go('/patients'),
         ),
         actions: [
           IconButton(
             icon: const Icon(Icons.show_chart_rounded),
-            tooltip: 'Trends',
+            tooltip: context.l10n.myTrends,
             onPressed: () => context.push('/trends?patientId=$patientId'),
           ),
         ],
@@ -252,6 +252,25 @@ class _DetailsCard extends StatelessWidget {
             label: 'Record ID',
             value: patient.id,
           ),
+          if (patient.heightCm != null || patient.weightKg != null)
+            _DetailRow(
+              icon: Icons.monitor_weight_outlined,
+              label: context.l10n.patientBodyProfile,
+              value: [
+                if (patient.heightCm != null)
+                  '${patient.heightCm!.toStringAsFixed(0)} cm',
+                if (patient.weightKg != null)
+                  '${patient.weightKg!.toStringAsFixed(1)} kg',
+                if (patient.bmi != null)
+                  'BMI ${patient.bmi!.toStringAsFixed(1)}${patient.bmiBand != null ? ' (${patient.bmiBand})' : ''}',
+              ].join(' · '),
+            ),
+          if (patient.problems != null && patient.problems!.trim().isNotEmpty)
+            _DetailRow(
+              icon: Icons.medical_information_outlined,
+              label: context.l10n.patientReportedProblems,
+              value: patient.problems!.trim(),
+            ),
           if (patient.location != null && patient.location!.trim().isNotEmpty)
             _DetailRow(
               icon: Icons.location_on_outlined,

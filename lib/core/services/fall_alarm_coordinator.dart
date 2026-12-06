@@ -34,7 +34,10 @@ class _FallAlarmListenerState extends ConsumerState<FallAlarmListener> {
   StreamSubscription<FallEvent>? _sub;
   StreamSubscription<TelemetryFrame>? _bleTelemetrySub;
   StreamSubscription<StatusFrame>? _bleStatusSub;
+  StreamSubscription<TelemetryFrame>? _virtualTelemetrySub;
+  StreamSubscription<StatusFrame>? _virtualStatusSub;
   bool _lastBleFallFlag = false;
+  bool _lastVirtualFallFlag = false;
   bool _bleSetBaroDelta = false;
 
   /// Held directly rather than read from `ref` in [dispose]. Riverpod forbids
@@ -58,6 +61,27 @@ class _FallAlarmListenerState extends ConsumerState<FallAlarmListener> {
       final ble = ref.read(bleServiceProvider);
       _bleTelemetrySub = ble.telemetry.listen(_onBleTelemetry);
       _bleStatusSub = ble.statusStream.listen(_onBleStatus);
+
+      final vBoard = ref.read(virtualHardwareBoardProvider);
+      _virtualTelemetrySub = vBoard.telemetry.listen((frame) {
+        if (!mounted ||
+            ref.read(bleLinkProvider).isLive ||
+            !ref.read(virtualHardwareActiveProvider)) {
+          return;
+        }
+        final fellNow = frame.fallDetected;
+        final risingEdge = fellNow && !_lastVirtualFallFlag;
+        _lastVirtualFallFlag = fellNow;
+        if (risingEdge) _triggerFallSos();
+      });
+      _virtualStatusSub = vBoard.statusStream.listen((frame) {
+        if (!mounted ||
+            ref.read(bleLinkProvider).isLive ||
+            !ref.read(virtualHardwareActiveProvider)) {
+          return;
+        }
+        _onBleStatus(frame);
+      });
     });
   }
 
@@ -66,6 +90,8 @@ class _FallAlarmListenerState extends ConsumerState<FallAlarmListener> {
     _sub?.cancel();
     _bleTelemetrySub?.cancel();
     _bleStatusSub?.cancel();
+    _virtualTelemetrySub?.cancel();
+    _virtualStatusSub?.cancel();
     // The service is owned by the provider container, so it is stopped rather
     // than disposed here — another listener may legitimately outlive this one.
     _service?.stop();

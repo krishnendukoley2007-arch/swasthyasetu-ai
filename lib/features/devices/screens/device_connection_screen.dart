@@ -23,8 +23,62 @@ import 'package:go_router/go_router.dart';
 import 'package:swasthyasetu_ai/core/providers/providers.dart';
 import 'package:swasthyasetu_ai/core/services/ble_service.dart';
 import 'package:swasthyasetu_ai/core/theme/app_theme.dart';
+import 'package:swasthyasetu_ai/core/utils/l10n_extensions.dart';
 import 'package:swasthyasetu_ai/core/widgets/index.dart';
 import 'package:swasthyasetu_ai/data/repositories/device_repository.dart';
+import 'package:swasthyasetu_ai/domain/models/device.dart';
+import 'package:swasthyasetu_ai/domain/models/patient.dart';
+import 'package:swasthyasetu_ai/domain/models/user_account.dart';
+import 'package:swasthyasetu_ai/features/auth/state/auth_controller.dart';
+import 'package:swasthyasetu_ai/features/screening/state/screening_draft.dart';
+
+Future<void> _startScreeningFlow(
+  BuildContext context,
+  WidgetRef ref, {
+  required bool demo,
+}) async {
+  final account = ref.read(authStateProvider).account;
+  if (account?.role != UserRole.patient) {
+    if (context.mounted) context.go('/screening/new');
+    return;
+  }
+
+  final link = ref.read(bleLinkProvider);
+  final Device device;
+  if (!demo && link.isLive && link.deviceId != null) {
+    device = Device(
+      id: link.deviceId!,
+      name: link.deviceName ?? 'SwasthyaSetu device',
+      macAddress: link.deviceId!,
+      batteryPercent: link.batteryPercent ?? 0,
+      isConnected: true,
+      lastConnectedAt: DateTime.now(),
+    );
+  } else {
+    device = Device.demo();
+  }
+
+  Patient? patient;
+  if (account!.patientId != null) {
+    patient = await ref
+        .read(patientRepositoryProvider)
+        .getById(account.patientId!);
+  }
+  patient ??= Patient(
+    id: account.patientId ?? account.id,
+    name: account.displayName,
+    age: account.age ?? 30,
+    sex: account.sex.isNotEmpty ? account.sex : 'O',
+    createdAt: account.createdAt,
+    vulnerabilityFlags: account.conditions,
+    isDemo: demo,
+  );
+
+  ref
+      .read(screeningDraftProvider.notifier)
+      .begin(patient: patient, device: device);
+  if (context.mounted) context.go('/screening/live');
+}
 
 class DeviceConnectionScreen extends ConsumerStatefulWidget {
   /// The radio to connect to, as reported by the scan. Null when the worker
@@ -121,7 +175,7 @@ class _DeviceConnectionScreenState
       BleLinkStatus.permissionDenied => _RadioUnusableView(link: link),
       BleLinkStatus.streaming => _ConnectedView(
         link: link,
-        onScreening: () => context.go('/screening/new'),
+        onScreening: () => _startScreeningFlow(context, ref, demo: false),
         onDiagnostics: () => context.go('/devices/diagnostics'),
       ),
       BleLinkStatus.failed => _FailedView(link: link, onRetry: _connect),
@@ -625,11 +679,11 @@ class _NoDeviceChosenView extends StatelessWidget {
 
 /// The demo entry point. No radio is touched, and the screen says so before the
 /// first invented number appears.
-class _DemoReadyView extends StatelessWidget {
+class _DemoReadyView extends ConsumerWidget {
   const _DemoReadyView();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     return AppCenteredScrollView(
       child: Column(
@@ -674,11 +728,18 @@ class _DemoReadyView extends StatelessWidget {
             label: 'Start demo screening',
             icon: const Icon(Icons.play_circle_outline_rounded),
             minHeight: 52,
-            onPressed: () => context.go('/screening/new'),
+            onPressed: () => _startScreeningFlow(context, ref, demo: true),
             style: ElevatedButton.styleFrom(
               backgroundColor: theme.colorScheme.tertiary,
               foregroundColor: theme.colorScheme.onTertiary,
             ),
+          ),
+          const AppSpacing.vsm(),
+          AppOutlinedButton(
+            label: context.l10n.virtualHwConsoleButton,
+            icon: const Icon(Icons.developer_board_rounded),
+            minHeight: 48,
+            onPressed: () => context.push('/devices/virtual-hardware'),
           ),
           const AppSpacing.vsm(),
           AppOutlinedButton(

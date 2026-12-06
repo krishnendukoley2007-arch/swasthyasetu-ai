@@ -10,6 +10,7 @@ import 'package:swasthyasetu_ai/core/utils/risk_presentation.dart';
 import 'package:swasthyasetu_ai/core/widgets/index.dart';
 import 'package:swasthyasetu_ai/domain/models/environment.dart';
 import 'package:swasthyasetu_ai/domain/models/screening.dart';
+import 'package:swasthyasetu_ai/domain/rules/clinical_signal_analysis.dart';
 import 'package:swasthyasetu_ai/features/auth/state/auth_controller.dart';
 import 'package:swasthyasetu_ai/features/environment/state/environment_providers.dart';
 import 'package:swasthyasetu_ai/features/patient_home/widgets/disaster_hazard_banner.dart';
@@ -21,7 +22,7 @@ const _kHeatGuardianSub = 'Moran PSI & Climate Stress';
 const _kOvernightGuardianTitle = 'Overnight Guardian';
 const _kOvernightGuardianSub = 'Continuous Sleep ECG & SpO2';
 const _kGuardianSectionTitle = 'Continuous & Climate Guardians';
-const _kPsiBadge = 'PSI 3.2';
+const _kHeatMonitorBadge = 'Heat Monitor';
 const _kOvernightBadge = 'Dual Graphs Live';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -712,6 +713,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   Widget _buildGuardianModesSection() {
     final theme = Theme.of(context);
+    final recent = ref.watch(recentScreeningsProvider).valueOrNull;
+    final latest = (recent?.isEmpty ?? true) ? null : recent!.first;
+    final ambientTempC = ref
+        .watch(environmentProvider)
+        .valueOrNull
+        ?.reading
+        ?.temperatureC;
+    final heatBadge =
+        (latest != null && latest.heartRate > 0 && latest.temperature > 30)
+        ? 'PSI ${ClinicalSignalAnalysis.calculatePhysiologicalStrain(currentHr: latest.heartRate, restingBaselineHr: 72, coreTempC: latest.temperature, ambientTempC: ambientTempC).psiScore.toStringAsFixed(1)}'
+        : _kHeatMonitorBadge;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingMd),
       child: Column(
@@ -760,7 +772,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
-                              _kPsiBadge,
+                              heatBadge,
                               style: theme.textTheme.labelSmall?.copyWith(
                                 fontWeight: FontWeight.w800,
                                 color: Colors.deepOrange,
@@ -894,7 +906,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             padding: const EdgeInsets.all(AppTheme.spacingLg),
             onTap: last == null
                 ? null
-                : () => context.push('/screening-details/${last.id}'),
+                : () => context.push('/history/${last.id}'),
             child: last == null
                 ? _buildNoScreeningContent()
                 : _buildLastScreeningContent(last),

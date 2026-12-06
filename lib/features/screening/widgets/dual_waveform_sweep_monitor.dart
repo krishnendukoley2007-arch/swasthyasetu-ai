@@ -16,6 +16,7 @@ class DualWaveformSweepMonitor extends StatefulWidget {
   final List<int>? rawEcgSamples;
   final bool leadOff;
   final bool fingerOff;
+  final bool ppgLowSignal;
   final bool beatDetected;
   final int? qrsWidthMs;
   final int? qtcMs;
@@ -33,6 +34,7 @@ class DualWaveformSweepMonitor extends StatefulWidget {
     this.rawEcgSamples,
     this.leadOff = false,
     this.fingerOff = false,
+    this.ppgLowSignal = false,
     this.beatDetected = false,
     this.qrsWidthMs,
     this.qtcMs,
@@ -79,10 +81,31 @@ class _DualWaveformSweepMonitorState extends State<DualWaveformSweepMonitor>
     _sweepController.addListener(_onSweepTick);
   }
 
+  bool get _isPpgBlocked =>
+      widget.fingerOff ||
+      widget.ppgLowSignal ||
+      widget.spo2 < 50 ||
+      widget.heartRate <= 0 ||
+      widget.activeMode == 2 ||
+      widget.activeMode == 3;
+
+  bool get _isEcgBlocked =>
+      (widget.leadOff && widget.isLive) ||
+      widget.activeMode == 1 ||
+      widget.activeMode == 3 ||
+      (widget.isLive &&
+          (widget.rawEcgSamples == null || widget.rawEcgSamples!.isEmpty));
+
   @override
   void didUpdateWidget(DualWaveformSweepMonitor oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.rawEcgSamples != null &&
+    if (_isPpgBlocked && _ppgHistory.isNotEmpty) {
+      _ppgHistory.clear();
+    }
+    if (_isEcgBlocked) {
+      _incomingEcgQueue.clear();
+      _ecgHistory.clear();
+    } else if (widget.rawEcgSamples != null &&
         widget.rawEcgSamples != oldWidget.rawEcgSamples &&
         widget.rawEcgSamples!.isNotEmpty) {
       for (final raw in widget.rawEcgSamples!) {
@@ -99,10 +122,17 @@ class _DualWaveformSweepMonitorState extends State<DualWaveformSweepMonitor>
     if (_isFrozen) return;
 
     final t = _sweepController.value;
-    final hr = widget.heartRate.clamp(40.0, 180.0);
-    final period = 60.0 / hr; // seconds per beat
-    final timeSec = t * (_is50mmSec ? 1.5 : 3.0);
-    final phase = (timeSec % period) / period; // 0.0 to 1.0 within beat
+    final effectiveHr = widget.heartRate > 0
+        ? widget.heartRate.clamp(40.0, 180.0)
+        : 0.0;
+    final double phase;
+    if (effectiveHr > 0) {
+      final period = 60.0 / effectiveHr; // seconds per beat
+      final timeSec = t * (_is50mmSec ? 1.5 : 3.0);
+      phase = (timeSec % period) / period; // 0.0 to 1.0 within beat
+    } else {
+      phase = 0.0;
+    }
 
     // 1. ECG Signal Source:
     // Display real raw ECG samples from the physical sensor smoothly without stepping.
@@ -112,7 +142,7 @@ class _DualWaveformSweepMonitorState extends State<DualWaveformSweepMonitor>
         (!widget.leadOff || widget.rawEcgSamples!.any((s) => s.abs() > 30));
 
     double ecgVal;
-    if (widget.leadOff && widget.isLive) {
+    if (_isEcgBlocked) {
       ecgVal = 0.0;
       _incomingEcgQueue.clear();
     } else if (_incomingEcgQueue.isNotEmpty) {
@@ -120,30 +150,35 @@ class _DualWaveformSweepMonitorState extends State<DualWaveformSweepMonitor>
       _lastEcgSample = ecgVal;
     } else if (hasRealEcg) {
       ecgVal = _lastEcgSample;
-    } else if (!widget.isLive || widget.rawEcgSamples == null) {
+    } else if (!widget.isLive &&
+        widget.rawEcgSamples == null &&
+        effectiveHr > 0) {
       ecgVal = _calculateEcgSample(phase);
     } else {
       ecgVal = 0.0;
     }
 
     // 2. PPG Signal Source:
-    // Only generate arterial pulse wave when finger is present, measuring, and active!
-    double ppgVal;
-    if (widget.fingerOff ||
-        widget.spo2 < 50 ||
-        widget.heartRate <= 0 ||
-        widget.activeMode == 2) {
-      ppgVal = 0.0; // Rule 2.3: No fabricated gaps when finger is off
-    } else {
-      ppgVal = _calculatePpgSample(phase);
-    }
+    // Only render arterial pulse wave when finger is present, signal quality is valid,
+    // and in live hardware mode only while actively measuring SpO2 (activeMode == 1).
+    final ppgBlocked = _isPpgBlocked;
 
     setState(() {
-      _ecgHistory.add(ecgVal);
-      _ppgHistory.add(ppgVal);
-      if (_ecgHistory.length > _bufferSize) {
-        _ecgHistory.removeAt(0);
-        _ppgHistory.removeAt(0);
+      if (_isEcgBlocked) {
+        _ecgHistory.clear();
+      } else {
+        _ecgHistory.add(ecgVal);
+        if (_ecgHistory.length > _bufferSize) {
+          _ecgHistory.removeAt(0);
+        }
+      }
+      if (ppgBlocked) {
+        _ppgHistory.clear();
+      } else {
+        _ppgHistory.add(_calculatePpgSample(phase));
+        if (_ppgHistory.length > _bufferSize) {
+          _ppgHistory.removeAt(0);
+        }
       }
     });
   }
@@ -412,6 +447,7 @@ class _DualWaveformSweepMonitorState extends State<DualWaveformSweepMonitor>
                       showGrid: _showGrid,
                       leadOff: widget.leadOff,
                       fingerOff: widget.fingerOff,
+                      ppgLowSignal: widget.ppgLowSignal,
                       activeMode: widget.activeMode,
                     ),
                   ),
@@ -633,6 +669,7 @@ class _DualWaveformSweepPainter extends CustomPainter {
   final bool showGrid;
   final bool leadOff;
   final bool fingerOff;
+  final bool ppgLowSignal;
   final int activeMode;
 
   _DualWaveformSweepPainter({
@@ -643,6 +680,7 @@ class _DualWaveformSweepPainter extends CustomPainter {
     required this.showGrid,
     required this.leadOff,
     required this.fingerOff,
+    required this.ppgLowSignal,
     required this.activeMode,
   });
 
@@ -727,7 +765,9 @@ class _DualWaveformSweepPainter extends CustomPainter {
       textPainter.layout();
       textPainter.paint(canvas, const Offset(6, 6));
 
-      if (!fingerOff && ppgHistory.isNotEmpty) {
+      if (!fingerOff &&
+          !ppgLowSignal &&
+          ppgHistory.any((v) => v.abs() > 0.01)) {
         final ppgPaint = Paint()
           ..color = const Color(0xFF06B6D4)
           ..strokeWidth = 2.0
@@ -832,7 +872,9 @@ class _DualWaveformSweepPainter extends CustomPainter {
         canvas.drawPath(ecgPath, ecgPaint);
       }
 
-      if (!fingerOff && ppgHistory.isNotEmpty) {
+      if (!fingerOff &&
+          !ppgLowSignal &&
+          ppgHistory.any((v) => v.abs() > 0.01)) {
         final ppgPaint = Paint()
           ..color = const Color(0xFF06B6D4)
           ..strokeWidth = 1.8

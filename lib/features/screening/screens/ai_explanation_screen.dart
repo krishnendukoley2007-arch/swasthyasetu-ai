@@ -126,6 +126,8 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
   TriageAssessment? _assessment;
   String? _patientName;
   String? _patientId;
+  String? _symptomDuration;
+  String? _symptomNotes;
 
   /// Null for the demo walkthrough — there is no row to cache against.
   String? _screeningId;
@@ -157,20 +159,26 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
   void _prepare() {
     final draft = ref.read(screeningDraftProvider);
 
+    final extra = GoRouterState.of(context).extra as Map<String, dynamic>?;
+
     if (draft.hasPatient && draft.sample != null) {
+      final effectiveSample = draft.isDemoDevice && !draft.sample!.isDemo
+          ? draft.sample!.copyWith(isDemo: true)
+          : draft.sample!;
       _assessment = RiskEngine.assessForPatient(
-        sample: draft.sample!,
+        sample: effectiveSample,
         symptoms: draft.symptoms,
         patient: draft.patient!,
       );
       _patientName = draft.patient!.name;
       _patientId = draft.patient!.id;
       _screeningId = draft.savedScreeningId;
+      _symptomDuration = draft.symptomDuration ?? extra?['duration'] as String?;
+      _symptomNotes = draft.symptomNotes ?? extra?['notes'] as String?;
       return;
     }
 
     // Entered sideways: deep link, or the demo route opened directly.
-    final extra = GoRouterState.of(context).extra as Map<String, dynamic>?;
     final sampleJson = extra?['sample'] as Map<String, dynamic>?;
     final sample = sampleJson != null
         ? HealthSample.fromJson(sampleJson)
@@ -189,6 +197,8 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
     _patientName = extra?['patientName'] as String?;
     _patientId = extra?['patientId'] as String?;
     _screeningId = extra?['screeningId'] as String?;
+    _symptomDuration = extra?['duration'] as String?;
+    _symptomNotes = extra?['notes'] as String?;
   }
 
   PatientProfileContext _resolveProfile() {
@@ -243,12 +253,16 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
       shown = await _attempt(() => repo.cached(id, audience: audience));
     }
 
+    final profile = _resolveProfile();
     shown ??= await _attempt(
       () => repo.explainOffline(
         assessment: assessment,
         screeningId: _screeningId,
         patientName: _patientName,
         audience: audience,
+        profile: profile,
+        symptomDuration: _symptomDuration,
+        symptomNotes: _symptomNotes,
       ),
     );
 
@@ -293,6 +307,8 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
         languageCode: settings.locale.languageCode,
         audience: audience,
         profile: _resolveProfile(),
+        symptomDuration: _symptomDuration,
+        symptomNotes: _symptomNotes,
       ),
     );
 
@@ -420,10 +436,27 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
     _scrollToEnd();
 
     if (!ref.read(settingsProvider).aiConsent) {
+      final profile = _resolveProfile();
+      final queryNotes = '$text ${_symptomNotes ?? ''}'.trim();
+      final retrieved = await _attempt(
+        () => ref
+            .read(explanationRepositoryProvider)
+            .relevantGuidelines(
+              assessment,
+              limit: 3,
+              symptomNotes: queryNotes,
+              profile: profile,
+            ),
+      );
       final offlineAnswer = OfflineExplainer.answerClinicalQuestion(
         assessment: assessment,
         question: text,
+        retrieved: retrieved ?? const [],
+        symptomDuration: _symptomDuration,
+        symptomNotes: _symptomNotes,
+        profile: profile,
       );
+      if (!mounted) return;
       setState(() {
         _sending = false;
         _chat.add(
@@ -443,15 +476,17 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
     setState(() => _typing = true);
     _scrollToEnd();
 
-    final answer = await _attempt(
+    final answerRes = await _attempt(
       () => ref
           .read(explanationRepositoryProvider)
-          .answerQuestion(
+          .answerQuestionWithSource(
             assessment: assessment,
             question: text,
             audience: ref.read(effectiveAudienceProvider),
             languageCode: ref.read(settingsProvider).locale.languageCode,
             profile: _resolveProfile(),
+            symptomDuration: _symptomDuration,
+            symptomNotes: _symptomNotes,
           ),
     );
 
@@ -459,8 +494,8 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
     setState(() {
       _typing = false;
       _sending = false;
-      final trimmed = answer?.trim() ?? '';
-      final isOnline = ref.read(geminiServiceProvider).isConfigured;
+      final trimmed = answerRes?.text.trim() ?? '';
+      final isOnline = answerRes?.source == ExplanationSource.gemini;
       _chat.add(
         trimmed.isNotEmpty
             ? _Message(
@@ -548,7 +583,7 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
         title: const Text('Explanation'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
-          tooltip: 'Back to result',
+          tooltip: context.l10n.actionBack,
           onPressed: _back,
         ),
         actions: [
@@ -556,7 +591,7 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
             IconButton(
               icon: const Icon(Icons.sos_rounded),
               color: Theme.of(context).colorScheme.error,
-              tooltip: 'Send emergency SOS',
+              tooltip: context.l10n.triageSendSos,
               onPressed: _openSos,
             ),
           PopupMenuButton<String>(
@@ -572,10 +607,19 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
                   context.go('/home');
               }
             },
-            itemBuilder: (context) => const [
-              PopupMenuItem(value: 'again', child: Text('Write it again')),
-              PopupMenuItem(value: 'result', child: Text('Back to result')),
-              PopupMenuItem(value: 'finish', child: Text('Finish screening')),
+            itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'again',
+                child: Text('Write it again'),
+              ),
+              PopupMenuItem(
+                value: 'result',
+                child: Text(context.l10n.actionBack),
+              ),
+              PopupMenuItem(
+                value: 'finish',
+                child: Text(context.l10n.triageFinish),
+              ),
             ],
           ),
         ],
@@ -738,31 +782,41 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
     final theme = Theme.of(context);
 
     final hrBpm = s.heartRateBpm;
-    final hrColor = (hrBpm > 100 || hrBpm < 50)
+    final hrMeasured = hrBpm > 0;
+    final hrColor = (hrMeasured && (hrBpm > 100 || hrBpm < 50))
         ? const Color(0xFFEF4444)
         : (theme.brightness == Brightness.dark
               ? AppTheme.cardiacCoralDark
               : AppTheme.cardiacCoral);
-    final hrStatus = hrBpm > 100
-        ? _kHrTachy
-        : (hrBpm < 50 ? _kHrBrady : _kNormalTag);
+    final hrStatus = !hrMeasured
+        ? '—'
+        : (hrBpm > 100 ? _kHrTachy : (hrBpm < 50 ? _kHrBrady : _kNormalTag));
 
     final spo2 = s.spo2Percent;
-    final spo2Color = spo2 < 90
+    final spo2Measured = spo2 > 0;
+    final spo2Color = (spo2Measured && spo2 < 90)
         ? const Color(0xFFEF4444)
-        : (spo2 < 95 ? const Color(0xFFF59E0B) : const Color(0xFF06B6D4));
-    final spo2Status = spo2 < 90
-        ? _kCriticalTag
-        : (spo2 < 95 ? _kLowTag : _kNormalTag);
+        : (spo2Measured && spo2 < 95
+              ? const Color(0xFFF59E0B)
+              : const Color(0xFF06B6D4));
+    final spo2Status = !spo2Measured
+        ? '—'
+        : (spo2 < 90 ? _kCriticalTag : (spo2 < 95 ? _kLowTag : _kNormalTag));
 
     final temp = s.temperatureC;
-    final tempColor = temp >= 38.0
+    final tempMeasured = temp > 0;
+    final tempColor = (tempMeasured && temp >= 38.0)
         ? const Color(0xFFEF4444)
-        : (temp >= 37.5 ? const Color(0xFFF59E0B) : const Color(0xFF10B981));
-    final tempStatus = temp >= 38.0 ? _kFeverTag : _kNormalTag;
+        : (tempMeasured && temp >= 37.5
+              ? const Color(0xFFF59E0B)
+              : const Color(0xFF10B981));
+    final tempStatus = !tempMeasured
+        ? '—'
+        : (temp >= 38.0 ? _kFeverTag : _kNormalTag);
 
     final sqi = (s.ecgSignalQuality * 100).round();
-    final sqiColor = sqi >= 75
+    final sqiMeasured = s.ecgSignalQuality > 0;
+    final sqiColor = (!sqiMeasured || sqi >= 75)
         ? const Color(0xFF10B981)
         : const Color(0xFFF59E0B);
 
@@ -803,26 +857,26 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
             children: [
               _metricTile(
                 icon: Icons.favorite_rounded,
-                label: '$hrBpm BPM',
+                label: hrMeasured ? '$hrBpm BPM' : '—',
                 sublabel: hrStatus,
                 color: hrColor,
               ),
               _metricTile(
                 icon: Icons.air_rounded,
-                label: '$spo2% SpO₂',
+                label: spo2Measured ? '$spo2% SpO₂' : '—',
                 sublabel: spo2Status,
                 color: spo2Color,
               ),
               _metricTile(
                 icon: Icons.thermostat_rounded,
-                label: '${temp.toStringAsFixed(1)}°C',
+                label: tempMeasured ? '${temp.toStringAsFixed(1)}°C' : '—',
                 sublabel: tempStatus,
                 color: tempColor,
               ),
               _metricTile(
                 icon: Icons.graphic_eq_rounded,
-                label: '$sqi% SQI',
-                sublabel: _kSignalTag,
+                label: sqiMeasured ? '$sqi% SQI' : '—',
+                sublabel: sqiMeasured ? _kSignalTag : '—',
                 color: sqiColor,
               ),
             ],
@@ -1319,7 +1373,6 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
 
   Widget _composer() {
     final theme = Theme.of(context);
-    final configured = ref.watch(geminiServiceProvider).isConfigured;
 
     return Container(
       decoration: BoxDecoration(
@@ -1392,9 +1445,7 @@ class _AiExplanationScreenState extends ConsumerState<AiExplanationScreen> {
                         isDense: true,
                         filled: true,
                         fillColor: theme.colorScheme.surfaceContainerHighest,
-                        hintText: configured
-                            ? 'Ask about this result…'
-                            : 'Add an AI key in Settings to ask',
+                        hintText: 'Ask about this result or symptoms…',
                         contentPadding: const EdgeInsets.symmetric(
                           horizontal: 16,
                           vertical: 12,

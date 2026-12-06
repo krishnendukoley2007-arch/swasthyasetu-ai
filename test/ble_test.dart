@@ -242,6 +242,15 @@ void main() {
           expect(frame.sysState, mode);
           expect(frame.sample.bpConfidence, 'EXPERIMENTAL');
         }
+        final pttOnlyFrame = BleProtocol.parseTelemetry(
+          telemetryFrame(
+            pttMs: 240,
+            systolic: 0,
+            diastolic: 0,
+            bpConfidence: 2,
+          ),
+        )!;
+        expect(pttOnlyFrame.sample.bpConfidence, 'EXPERIMENTAL');
       },
     );
 

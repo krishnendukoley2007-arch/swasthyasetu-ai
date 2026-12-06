@@ -331,5 +331,72 @@ void main() {
 
       expect(OfflineExplainer.build(assessment: assessment).isDemo, isTrue);
     });
+
+    test('incorporates symptom duration and notes into offline analysis', () {
+      final assessment = RiskEngine.assess(
+        sample: sampleOf(hr: 108, spo2: 93, temp: 38.4),
+        symptoms: const ['Fever', 'Cough'],
+      );
+      final built = OfflineExplainer.build(
+        assessment: assessment,
+        symptomDuration: '4-7 days',
+        symptomNotes: 'Dry cough worse at night',
+      );
+      expect(built.summary, contains('4-7 days'));
+      expect(built.summary, contains('Dry cough worse at night'));
+
+      final qa = OfflineExplainer.answerClinicalQuestion(
+        assessment: assessment,
+        question: 'What is my problem? How long?',
+        symptomDuration: '4-7 days',
+        symptomNotes: 'Dry cough worse at night',
+      );
+      expect(qa, contains('108 BPM'));
+      expect(qa, contains('93%'));
+      expect(qa, contains('38.4°C'));
+      expect(qa, contains('4-7 days'));
+      expect(qa, contains('Dry cough worse at night'));
+    });
+
+    test('renders unmeasured vitals without fabricating zeros in summary', () {
+      final assessment = RiskEngine.assess(
+        sample: sampleOf(
+          hr: 0,
+          spo2: 0,
+          temp: 37.0,
+          ecgQuality: 0.0,
+          rrInterval: 0,
+        ),
+        symptoms: const [],
+      );
+      final explanation = OfflineExplainer.build(assessment: assessment);
+      expect(explanation.summary, isNot(contains('0 beats per minute')));
+      expect(explanation.summary, isNot(contains('oxygen 0%')));
+    });
+
+    test(
+      'chatFallback analyzes grounded assessment without unreachable boilerplate',
+      () {
+        final assessment = RiskEngine.assess(
+          sample: sampleOf(hr: 88, spo2: 97, temp: 38.2),
+          symptoms: const ['Fever'],
+        );
+        final reply = OfflineExplainer.chatFallback(
+          assessment: assessment,
+          grounded: true,
+          onlineAttempted: false,
+          question: 'What is my problem? How long?',
+          symptomDuration: '1-3 days',
+          symptomNotes: 'Feeling tired since Monday',
+        );
+        expect(reply, isNot(contains('Online AI is currently unreachable')));
+        expect(reply, isNot(contains('does not have a screening on file')));
+        expect(reply, contains('88 BPM'));
+        expect(reply, contains('97%'));
+        expect(reply, contains('38.2°C'));
+        expect(reply, contains('1-3 days'));
+        expect(reply, contains('Feeling tired since Monday'));
+      },
+    );
   });
 }

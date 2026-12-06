@@ -58,11 +58,21 @@ class PatientProfileContext {
     String? complaints,
   }) {
     if (patient == null) return const PatientProfileContext();
+    final effectiveProblems =
+        (complaints != null && complaints.trim().isNotEmpty)
+        ? complaints.trim()
+        : (patient.problems != null && patient.problems!.trim().isNotEmpty
+              ? patient.problems!.trim()
+              : patient.notes);
     return PatientProfileContext(
       age: patient.age,
       sex: patient.sex,
+      heightCm: patient.heightCm,
+      weightKg: patient.weightKg,
+      bmi: patient.bmi,
+      bmiBand: patient.bmiBand,
       conditions: patient.vulnerabilityFlags,
-      problems: complaints ?? patient.notes,
+      problems: effectiveProblems,
     );
   }
 

@@ -73,6 +73,7 @@ class _OvernightGuardianScreenState
   List<int>? _latestRawEcgSamples;
 
   // Stream Subscriptions
+  bool _sessionIsDemo = false;
   StreamSubscription<TelemetryFrame>? _telemetrySub;
   StreamSubscription<EcgFrame>? _ecgSub;
   Timer? _demoFeedTimer;
@@ -119,7 +120,7 @@ class _OvernightGuardianScreenState
       });
 
       // Record point if screening is actively in progress (throttled to 2 Hz)
-      if (_isScreening) {
+      if (_isScreening && !_sessionIsDemo) {
         final now = DateTime.now();
         if (_lastRecordedPointTime == null ||
             now.difference(_lastRecordedPointTime!).inMilliseconds >= 500) {
@@ -191,6 +192,7 @@ class _OvernightGuardianScreenState
       // START SCREENING
       setState(() {
         _isScreening = true;
+        _sessionIsDemo = !isLiveBoard;
         _sessionStartTime = DateTime.now();
         _sessionElapsed = Duration.zero;
         _sessionPoints.clear();

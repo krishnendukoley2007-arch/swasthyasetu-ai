@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:swasthyasetu_ai/core/utils/l10n_extensions.dart';
 import 'package:swasthyasetu_ai/domain/models/user_account.dart';
 import 'package:swasthyasetu_ai/features/auth/state/auth_controller.dart';
+import 'package:swasthyasetu_ai/features/screening/state/screening_draft.dart';
 
 /// The screening wizard's explicit way out.
 ///
@@ -41,6 +42,7 @@ class ScreeningExitButton extends ConsumerWidget {
           ),
         );
         if (leave == true && context.mounted) {
+          ref.read(screeningDraftProvider.notifier).clear();
           final account = ref.read(authStateProvider).account;
           context.go(
             account?.role == UserRole.patient ? '/my-health' : '/home',

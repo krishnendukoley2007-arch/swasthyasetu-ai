@@ -81,7 +81,11 @@ class BleProtocol {
   /// 15      uint8   BP confidence — 0 low, 1 medium, 2 high
   /// 16..19  uint32  device uptime, ms
   /// ```
-  static TelemetryFrame? parseTelemetry(List<int> bytes, {int? timestampMs}) {
+  static TelemetryFrame? parseTelemetry(
+    List<int> bytes, {
+    int? timestampMs,
+    bool isDemo = false,
+  }) {
     if (bytes.length != telemetryFrameLength) return null;
     if (bytes[0] != frameTelemetry) return null;
     if (!isSupportedProtocol(bytes[1])) return null;
@@ -107,7 +111,7 @@ class BleProtocol {
     // Rev-B/v3 firmware packs `sysState` into byte 15 and leaves cuffless BP
     // bytes (10..13) as 0 when unmeasured; avoid promoting `sysState` (1/2)
     // into a false 'MEDIUM'/'HIGH' BP confidence when no BP values exist.
-    final hasBpPayload = ptt > 0 || systolic > 0 || diastolic > 0;
+    final hasBpPayload = systolic > 0 && diastolic > 0;
     final bpConfidence = hasBpPayload
         ? bpConfidenceLabel(confidence)
         : 'EXPERIMENTAL';
@@ -137,9 +141,9 @@ class BleProtocol {
         estimatedDiastolic: diastolic,
         bpConfidence: bpConfidence,
         batteryPercent: battery.clamp(0, 100),
-        // Never set from a real frame. The flag exists so a demo reading can
-        // never be mistaken for a measurement, and this path is the measurement.
-        isDemo: false,
+        // Never set from a real radio frame. Only virtual-hardware frames
+        // explicitly pass `isDemo: true`.
+        isDemo: isDemo,
       ),
       fallDetected: flags & 0x02 != 0,
       leadOff: flags & 0x04 != 0,

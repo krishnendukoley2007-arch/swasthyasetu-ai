@@ -219,5 +219,29 @@ void main() {
 
       expect(avgMs, lessThan(5.0)); // Well under mobile real-time threshold
     });
+
+    test(
+      'centers 128-sample window on dominant R-peak inside longer unaligned strip',
+      () async {
+        // 380-sample strip: normal sinus complex centered around sample 200,
+        // trailing 128 samples [252..380) are pure baseline after the T-wave.
+        final nsr =
+            EdgeAiService.record100Nsr.samples; // length 128, peak near 62
+        final longStrip = List<int>.filled(380, nsr.first);
+        for (int i = 0; i < nsr.length; i++) {
+          longStrip[138 + i] = nsr[i];
+        }
+
+        final result = await service.evaluateRhythmWindow(
+          ecgSamples: longStrip,
+          threshold: EdgeAiService.kDefaultAnomalyThreshold,
+        );
+        expect(result.isAnomaly, isFalse);
+        expect(
+          result.anomalyScore,
+          lessThan(EdgeAiService.kDefaultAnomalyThreshold),
+        );
+      },
+    );
   });
 }

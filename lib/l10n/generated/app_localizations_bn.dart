@@ -904,6 +904,9 @@ class AppLocalizationsBn extends AppLocalizations {
   String get settingsTesting => 'পরীক্ষা হচ্ছে…';
 
   @override
+  String get settingsTestKey => 'কী পরীক্ষা করুন';
+
+  @override
   String get settingsCancelWindowBody2 =>
       'পড়ে যাওয়া শনাক্ত হলে SOS পাঠানোর আগে এতক্ষণ অপেক্ষা করে, যাতে ফোন পড়ে গেলে পরিবারে ভুল সংকেত না যায়।';
 
@@ -1003,4 +1006,170 @@ class AppLocalizationsBn extends AppLocalizations {
   String settingsMonthsAgo(int months) {
     return '$months মাস আগে';
   }
+
+  @override
+  String get virtualHwConsoleTitle => 'ভার্চুয়াল ESP32 হার্ডওয়্যার';
+
+  @override
+  String get virtualHwEmulatorButton => 'ভার্চুয়াল ESP32 হার্ডওয়্যার এমুলেটর';
+
+  @override
+  String get virtualHwConsoleButton => 'ভার্চুয়াল ESP32 হার্ডওয়্যার কনসোল';
+
+  @override
+  String get virtualHwBannerTitle => 'ভার্চুয়াল হার্ডওয়্যার — শুধুমাত্র ডেমো';
+
+  @override
+  String get virtualHwBannerBody =>
+      'প্রোটোকল পার্সারের মাধ্যমে আসল ২০-বাইট টেলিমেট্রি/ECG এবং ১৬-বাইট স্ট্যাটাস প্যাকেট স্ট্রিম করে। প্রতিটি স্যাম্পল isDemo=true হিসেবে চিহ্নিত এবং ক্লিনিক্যাল হিসাব থেকে আলাদা থাকে।';
+
+  @override
+  String get virtualHwEnableToggle => 'ভার্চুয়াল ESP32 লিংক চালু করুন';
+
+  @override
+  String get virtualHwPausedSubtitle =>
+      'বিরতি — হার্ডওয়্যার ছাড়া লাইভ স্ক্রিনিং চালাতে চালু করুন';
+
+  @override
+  String virtualHwActiveSubtitle(String mode, int tx, int seq) {
+    return 'মোড: $mode | Tx: $tx | ECG Seq: $seq';
+  }
+
+  @override
+  String get virtualHwOpenScreening => 'ভার্চুয়াল বোর্ড দিয়ে স্ক্রিনিং খুলুন';
+
+  @override
+  String get virtualHwScenarioHeading =>
+      'ক্লিনিক্যাল দৃশ্যকল্প ও সিগন্যাল প্রোফাইল';
+
+  @override
+  String get virtualHwScenarioLabel => 'রোগীর দৃশ্যকল্প';
+
+  @override
+  String get virtualHwEcgProfileLabel => 'ECG সিগন্যাল / নয়েজ প্রোফাইল';
+
+  @override
+  String get virtualHwCommandHeading => 'ফার্মওয়্যার কমান্ড ও ফল্ট ইনজেকশন';
+
+  @override
+  String get virtualHwCmdEcg => '0x02 ECG';
+
+  @override
+  String get virtualHwCmdSpo2 => '0x01 SpO2';
+
+  @override
+  String get virtualHwCmdDual => '0x04 Dual';
+
+  @override
+  String get virtualHwCmdIdle => '0x00 Idle';
+
+  @override
+  String get virtualHwFaultLeadOff => 'AD8232 লিড-অফ ফল্ট';
+
+  @override
+  String get virtualHwFaultFingerOff => 'MAX30102 আঙুল বিচ্ছিন্ন';
+
+  @override
+  String get virtualHwFaultLowPerf => 'কম অপটিক্যাল পারফিউশন (PI < 0.1%)';
+
+  @override
+  String get virtualHwFaultCharger => 'TP4056 চার্জার যুক্ত (ECG বন্ধ)';
+
+  @override
+  String get virtualHwTriggerFall => 'পতন ট্রিগার (0x02)';
+
+  @override
+  String get virtualHwTriggerStorm => 'ঝড় -4.2 hPa';
+
+  @override
+  String get virtualHwDropFrames => '২টি ECG ফ্রেম বাদ দিন';
+
+  @override
+  String virtualHwLastEvent(String note) {
+    return 'সর্বশেষ ঘটনা: $note';
+  }
+
+  @override
+  String get virtualHwWireHeading => 'বাইনারি ওয়্যার ইন্সপেক্টর';
+
+  @override
+  String get virtualHwTelemetryLabel => '0x01 টেলিমেট্রি (20B):';
+
+  @override
+  String get virtualHwStatusLabel => '0x03 স্ট্যাটাস / ENV (16B):';
+
+  @override
+  String get virtualHwNoFrames => 'এখনও কোনো ফ্রেম পাঠানো হয়নি';
+
+  @override
+  String get settingsSpo2Calibration => 'SpO₂ ক্যালিব্রেশন';
+
+  @override
+  String get settingsSpo2Uncalibrated =>
+      'ফ্যাক্টরি ম্যাক্সিম কার্ভ (আনক্যালিব্রেটেড — 1.00x / 0.0%)';
+
+  @override
+  String settingsSpo2Calibrated(String scale, String offset) {
+    return 'স্কেল ${scale}x, অফসেট $offset%';
+  }
+
+  @override
+  String get settingsResetToFactory => 'ফ্যাক্টরি কার্ভে রিসেট করুন';
+
+  @override
+  String get ecgExportCsv => '২৫০ Hz CSV রপ্তানি করুন';
+
+  @override
+  String get ecgNoiseHoldStill =>
+      'নয়েজ বা নড়াচড়া ধরা পড়েছে — স্থির থাকুন এবং লিড/আঙুলের সংযোগ দেখুন';
+
+  @override
+  String get patientFullName => 'পুরো নাম';
+
+  @override
+  String get patientFullNameHint => 'যেমন সুনীতা দেবী';
+
+  @override
+  String get patientAgeYears => 'বয়স (বছর)';
+
+  @override
+  String get patientSex => 'লিঙ্গ';
+
+  @override
+  String get patientHeightOptional => 'উচ্চতা সেমি (ঐচ্ছিক)';
+
+  @override
+  String get patientWeightOptional => 'ওজন কেজি (ঐচ্ছিক)';
+
+  @override
+  String get patientKnownConditionsOptional => 'জানা রোগ (ঐচ্ছিক)';
+
+  @override
+  String get patientKnownConditionsHint =>
+      'কোনো দীর্ঘমেয়াদী রোগ নির্বাচন করুন';
+
+  @override
+  String get patientProblemsOptional => 'বর্তমান / পূর্বের সমস্যা (ঐচ্ছিক)';
+
+  @override
+  String get patientProblemsHint =>
+      'যেমন হাঁটতে বুকে অস্বস্তি, ৪ দিন ধরে কাশি...';
+
+  @override
+  String get patientLocationOptional => 'অবস্থান (ঐচ্ছিক)';
+
+  @override
+  String get patientPhoneOptional => 'ফোন (ঐচ্ছিক)';
+
+  @override
+  String get patientNotesOptional => 'অতিরিক্ত নোট (ঐচ্ছিক)';
+
+  @override
+  String get patientRegisterButton => 'রোগী নিবন্ধন করুন';
+
+  @override
+  String get patientBodyProfile => 'শারীরিক প্রোফাইল';
+
+  @override
+  String get patientReportedProblems => 'জানানো সমস্যা';
 }

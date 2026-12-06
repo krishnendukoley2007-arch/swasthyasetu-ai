@@ -99,6 +99,7 @@ class SettingsScreen extends ConsumerWidget {
                   ref.read(settingsProvider.notifier).setDemoMode(v),
             ),
             const _CalibrationTile(),
+            const _Spo2CalibrationTile(),
             _NavTile(
               icon: Icons.build_rounded,
               title: context.l10n.settingsRunDiagnostics,
@@ -941,7 +942,7 @@ class _GeminiKeyTileState extends ConsumerState<_GeminiKeyTile> {
                       child: Text(
                         _testing
                             ? context.l10n.settingsTesting
-                            : context.l10n.actionSave,
+                            : context.l10n.settingsTestKey,
                       ),
                     ),
                   ],
@@ -1275,6 +1276,108 @@ class _CalibrationTile extends ConsumerWidget {
     final d when d < 30 => l10n.settingsDaysAgo(d),
     final d => l10n.settingsMonthsAgo(d ~/ 30),
   };
+}
+
+class _Spo2CalibrationTile extends ConsumerWidget {
+  const _Spo2CalibrationTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
+    final subtitle = settings.isSpo2Calibrated
+        ? context.l10n.settingsSpo2Calibrated(
+            settings.spo2CalibrationScale.toStringAsFixed(2),
+            settings.spo2CalibrationOffset.toStringAsFixed(1),
+          )
+        : context.l10n.settingsSpo2Uncalibrated;
+
+    return _NavTile(
+      icon: Icons.bloodtype_outlined,
+      title: context.l10n.settingsSpo2Calibration,
+      subtitle: subtitle,
+      onTap: () => _openEditor(context, ref, settings),
+    );
+  }
+
+  Future<void> _openEditor(
+    BuildContext context,
+    WidgetRef ref,
+    AppSettingsSnapshot settings,
+  ) async {
+    var scale = settings.spo2CalibrationScale.clamp(0.85, 1.15);
+    var offset = settings.spo2CalibrationOffset.clamp(-10.0, 10.0);
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) => SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(
+            AppTheme.spacingMd,
+            0,
+            AppTheme.spacingMd,
+            AppTheme.spacingMd,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _SheetTitle(sheetCtx.l10n.settingsSpo2Calibration),
+              Text(
+                sheetCtx.l10n.settingsSpo2Calibrated(
+                  scale.toStringAsFixed(2),
+                  offset.toStringAsFixed(1),
+                ),
+                style: Theme.of(sheetCtx).textTheme.bodyMedium,
+              ),
+              Slider(
+                value: scale,
+                min: 0.90,
+                max: 1.10,
+                divisions: 40,
+                label: '${scale.toStringAsFixed(2)}x',
+                onChanged: (v) => setSheetState(() => scale = v),
+              ),
+              Slider(
+                value: offset,
+                min: -10.0,
+                max: 10.0,
+                divisions: 40,
+                label: '${offset.toStringAsFixed(1)}%',
+                onChanged: (v) => setSheetState(() => offset = v),
+              ),
+              const AppSpacing.vsm(),
+              Wrap(
+                spacing: AppTheme.spacingSm,
+                runSpacing: AppTheme.spacingSm,
+                alignment: WrapAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => setSheetState(() {
+                      scale = 1.0;
+                      offset = 0.0;
+                    }),
+                    child: Text(sheetCtx.l10n.settingsResetToFactory),
+                  ),
+                  AppButton(
+                    label: sheetCtx.l10n.actionSave,
+                    onPressed: () => Navigator.pop(sheetCtx, true),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (saved == true) {
+      await ref
+          .read(settingsProvider.notifier)
+          .saveSpo2Calibration(scale, offset);
+    }
+  }
 }
 
 class _DisclaimerCard extends StatelessWidget {

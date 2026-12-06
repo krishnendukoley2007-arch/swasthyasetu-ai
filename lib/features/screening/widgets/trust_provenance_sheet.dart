@@ -176,8 +176,9 @@ class TrustProvenanceSheet extends StatelessWidget {
             _buildInspectorRow(
               context,
               keyName: _kInferenceLatencyKey,
-              valText:
-                  '${latencyMs > 0 ? latencyMs.toStringAsFixed(2) : '< 1.0'} ms (Live CPU Stopwatch)',
+              valText: latencyMs > 0
+                  ? '${latencyMs.toStringAsFixed(2)} ms (Live CPU Stopwatch)'
+                  : '— (No 128-sample ECG evaluated)',
               icon: Icons.timer_outlined,
               highlightColor: theme.colorScheme.primary,
               subtitle:
@@ -187,9 +188,11 @@ class TrustProvenanceSheet extends StatelessWidget {
             _buildInspectorRow(
               context,
               keyName: _kAiPatternKey,
-              valText: aiAnomalyFlag
-                  ? 'Pattern differs from baseline (Score: ${aiAnomalyScore.toStringAsFixed(2)})'
-                  : 'Normal Sinus Rhythm pattern (Advisory)',
+              valText: latencyMs <= 0
+                  ? '— (Skipped — insufficient ECG samples)'
+                  : (aiAnomalyFlag
+                        ? 'Pattern differs from baseline (Score: ${aiAnomalyScore.toStringAsFixed(3)})'
+                        : 'Normal Sinus Rhythm pattern (Advisory)'),
               icon: aiAnomalyFlag
                   ? Icons.warning_amber_rounded
                   : Icons.health_and_safety_outlined,

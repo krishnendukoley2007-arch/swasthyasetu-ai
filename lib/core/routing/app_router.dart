@@ -33,10 +33,11 @@ import 'package:swasthyasetu_ai/features/community/screens/community_dashboard_s
 import 'package:swasthyasetu_ai/features/dashboard/screens/home_screen.dart';
 import 'package:swasthyasetu_ai/features/environment/screens/advisories_screen.dart';
 import 'package:swasthyasetu_ai/features/trends/screens/trends_screen.dart';
-import 'package:swasthyasetu_ai/features/devices/screens/device_scan_screen.dart';
 import 'package:swasthyasetu_ai/features/devices/screens/device_connection_screen.dart';
 import 'package:swasthyasetu_ai/features/devices/screens/device_diagnostics_screen.dart';
+import 'package:swasthyasetu_ai/features/devices/screens/device_scan_screen.dart';
 import 'package:swasthyasetu_ai/features/devices/screens/smartwatch_hub_screen.dart';
+import 'package:swasthyasetu_ai/features/devices/screens/virtual_hardware_screen.dart';
 import 'package:swasthyasetu_ai/features/wearable/screens/wearable_screen.dart';
 import 'package:swasthyasetu_ai/features/emergency/screens/emergency_contacts_screen.dart';
 import 'package:swasthyasetu_ai/features/emergency/screens/sos_screen.dart';
@@ -489,6 +490,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/devices/smartwatch',
         builder: (context, state) => const SmartwatchHubScreen(),
+      ),
+      GoRoute(
+        path: '/devices/virtual-hardware',
+        builder: (context, state) => const VirtualHardwareScreen(),
       ),
       GoRoute(
         path: '/wearable',

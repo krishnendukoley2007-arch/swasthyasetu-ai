@@ -10,9 +10,13 @@ import 'package:swasthyasetu_ai/core/utils/ecg_rr.dart';
 import 'package:swasthyasetu_ai/core/utils/risk_presentation.dart';
 import 'package:swasthyasetu_ai/core/widgets/index.dart';
 import 'package:swasthyasetu_ai/core/services/pdf_clinical_report_service.dart';
+import 'package:swasthyasetu_ai/domain/models/device.dart';
+import 'package:swasthyasetu_ai/domain/models/health_sample.dart';
+import 'package:swasthyasetu_ai/domain/models/patient.dart';
 import 'package:swasthyasetu_ai/domain/models/screening.dart';
 import 'package:swasthyasetu_ai/domain/models/user_account.dart';
 import 'package:swasthyasetu_ai/features/auth/state/auth_controller.dart';
+import 'package:swasthyasetu_ai/features/screening/state/screening_draft.dart';
 import 'package:swasthyasetu_ai/features/screening/widgets/poincare_plot_widget.dart';
 
 const _kScreeningTitle = 'Screening';
@@ -357,29 +361,32 @@ class _ScreeningDetailsViewState extends ConsumerState<_ScreeningDetailsView> {
               Expanded(
                 child: _buildDetailVital(
                   'Heart Rate',
-                  '${_screening.heartRate}',
+                  _screening.heartRate > 0 ? '${_screening.heartRate}' : '—',
                   'BPM',
                   Icons.favorite_rounded,
                   theme.colorScheme.primary,
-                  _screening.heartRate > 100,
+                  _screening.heartRate > 100 ||
+                      (_screening.heartRate > 0 && _screening.heartRate < 50),
                 ),
               ),
               const AppSpacing.hmd(),
               Expanded(
                 child: _buildDetailVital(
                   'SpO₂',
-                  '${_screening.spo2}',
+                  _screening.spo2 > 0 ? '${_screening.spo2}' : '—',
                   '%',
                   Icons.air_rounded,
                   theme.colorScheme.secondary,
-                  _screening.spo2 < 95,
+                  _screening.spo2 > 0 && _screening.spo2 < 95,
                 ),
               ),
               const AppSpacing.hmd(),
               Expanded(
                 child: _buildDetailVital(
                   'Temperature',
-                  _screening.temperature.toStringAsFixed(1),
+                  _screening.temperature > 0
+                      ? _screening.temperature.toStringAsFixed(1)
+                      : '—',
                   '°C',
                   Icons.thermostat_rounded,
                   theme.colorScheme.tertiary,
@@ -794,7 +801,7 @@ class _ScreeningDetailsViewState extends ConsumerState<_ScreeningDetailsView> {
           AppTextButton(
             label: 'View Full Explanation',
             icon: const Icon(Icons.arrow_forward_rounded),
-            onPressed: () => context.go('/screening/ai-explanation'),
+            onPressed: () => _openFromHistory('/screening/ai-explanation'),
           ),
         ],
       ),
@@ -864,7 +871,7 @@ class _ScreeningDetailsViewState extends ConsumerState<_ScreeningDetailsView> {
           child: AppOutlinedButton(
             label: 'View Triage',
             icon: const Icon(Icons.assessment_outlined),
-            onPressed: () => context.go('/screening/triage'),
+            onPressed: () => _openFromHistory('/screening/triage'),
           ),
         ),
         const AppSpacing.hmd(),
@@ -877,6 +884,60 @@ class _ScreeningDetailsViewState extends ConsumerState<_ScreeningDetailsView> {
         ),
       ],
     );
+  }
+
+  Future<void> _openFromHistory(String route) async {
+    final patient =
+        await ref
+            .read(patientRepositoryProvider)
+            .getById(_screening.patientId) ??
+        Patient(
+          id: _screening.patientId,
+          name: widget.patientName ?? 'Patient',
+          age: 35,
+          sex: 'O',
+          createdAt: _screening.timestamp,
+          isDemo: _screening.isDemo,
+        );
+    final notifier = ref.read(screeningDraftProvider.notifier);
+    notifier.begin(
+      patient: patient,
+      device: Device(
+        id: _screening.deviceId,
+        name: _screening.deviceId,
+        macAddress: '',
+        batteryPercent: 0,
+        isConnected: false,
+        lastConnectedAt: _screening.timestamp,
+        isDemo: _screening.isDemo,
+      ),
+    );
+    notifier.setSample(
+      HealthSample(
+        timestamp: _screening.timestamp.millisecondsSinceEpoch,
+        heartRateBpm: _screening.heartRate,
+        spo2Percent: _screening.spo2,
+        temperatureC: _screening.temperature,
+        ecgSignalQuality: _screening.ecgQualityScore,
+        rPeakDetected: _screening.rrIntervalMs > 0,
+        rrIntervalMs: _screening.rrIntervalMs,
+        pttMs: _screening.pttMs,
+        estimatedSystolic: _screening.estimatedSystolic,
+        estimatedDiastolic: _screening.estimatedDiastolic,
+        estimatedGlucose: _screening.estimatedGlucose,
+        bpConfidence: _screening.bpConfidence,
+        glucoseConfidence: _screening.glucoseConfidence,
+        batteryPercent: 100,
+        isDemo: _screening.isDemo,
+      ),
+    );
+    notifier.setSymptoms(
+      _screening.symptoms,
+      duration: _screening.symptomDuration,
+      notes: _screening.symptomNotes,
+    );
+    notifier.markSaved(_screening.id);
+    if (mounted) context.push(route);
   }
 
   Future<void> _shareScreening() async {

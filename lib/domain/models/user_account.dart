@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:swasthyasetu_ai/domain/models/patient.dart';
+
 /// How the identity was proven.
 /// - `email`: local salted-hash password check
 /// - `google`: Google Sign-In identity token
@@ -97,41 +99,40 @@ class UserAccount {
 
   /// Body-mass index when both measurements exist. Never rendered as a
   /// diagnosis — it is context for the risk engine and nothing more.
-  double? get bmi {
-    final h = heightCm;
-    final w = weightKg;
-    if (h == null || w == null || h <= 0) return null;
-    final m = h / 100.0;
-    return w / (m * m);
-  }
+  double? get bmi => Patient.computeBmi(heightCm, weightKg);
 
   /// WHO banding, coarse on purpose: the UI is allowed to say "underweight" or
   /// "obese range", it is not allowed to imply disease from a ratio.
-  String? get bmiBand {
-    final value = bmi;
-    if (value == null) return null;
-    if (value < 18.5) return 'Underweight';
-    if (value < 25) return 'Healthy range';
-    if (value < 30) return 'Overweight';
-    return 'Obese range';
-  }
+  String? get bmiBand => Patient.computeBmiBand(bmi);
 
-  /// Maps the registration profile onto the risk engine's vulnerability flags
-  /// (`elderly`, `chronic`, `pregnant`, `immunocompromised`) so a screening of
-  /// this person is scored against the right thresholds from the first reading.
-  List<String> get vulnerabilityFlags {
+  /// Maps clinical registration profile details onto the risk engine's
+  /// vulnerability flags (`elderly` at 65+, `infant` under 1, `chronic`,
+  /// `pregnant`, `immunocompromised`) consistently across accounts and patients.
+  static List<String> mapConditionsToFlags({
+    int? age,
+    String sex = '',
+    List<String> conditions = const [],
+  }) {
     final flags = <String>[];
-    final a = age;
-    if (a != null && a >= 60) flags.add('elderly');
+    if (age != null && age >= 65) flags.add('elderly');
+    if (age != null && age < 1) flags.add('infant');
     if (conditions.any((c) => _chronicConditions.contains(c))) {
       flags.add('chronic');
     }
     if (conditions.contains('Immunocompromised')) {
       flags.add('immunocompromised');
     }
-    if (conditions.contains('Pregnancy')) flags.add('pregnant');
+    if (conditions.contains('Pregnancy') && (sex.isEmpty || sex == 'F')) {
+      flags.add('pregnant');
+    }
     return flags;
   }
+
+  /// Maps the registration profile onto the risk engine's vulnerability flags
+  /// (`elderly`, `chronic`, `pregnant`, `immunocompromised`) so a screening of
+  /// this person is scored against the right thresholds from the first reading.
+  List<String> get vulnerabilityFlags =>
+      mapConditionsToFlags(age: age, sex: sex, conditions: conditions);
 
   /// Conditions that flip the `chronic` threshold group in `RiskEngine`.
   static const Set<String> _chronicConditions = {

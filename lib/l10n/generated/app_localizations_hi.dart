@@ -905,6 +905,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get settingsTesting => 'जाँच हो रही है…';
 
   @override
+  String get settingsTestKey => 'कुंजी जाँचें';
+
+  @override
   String get settingsCancelWindowBody2 =>
       'गिरने का पता चलने के बाद SOS जाने से पहले इतना इंतज़ार होता है, ताकि फ़ोन गिरने पर परिवार को गलत अलार्म न जाए।';
 
@@ -1004,4 +1007,169 @@ class AppLocalizationsHi extends AppLocalizations {
   String settingsMonthsAgo(int months) {
     return '$months महीने पहले';
   }
+
+  @override
+  String get virtualHwConsoleTitle => 'वर्चुअल ESP32 हार्डवेयर';
+
+  @override
+  String get virtualHwEmulatorButton => 'वर्चुअल ESP32 हार्डवेयर एमुलेटर';
+
+  @override
+  String get virtualHwConsoleButton => 'वर्चुअल ESP32 हार्डवेयर कंसोल';
+
+  @override
+  String get virtualHwBannerTitle => 'वर्चुअल हार्डवेयर — केवल डेमो';
+
+  @override
+  String get virtualHwBannerBody =>
+      'प्रोटोकॉल पार्सर के माध्यम से असली 20-बाइट टेलीमेट्री/ECG और 16-बाइट स्टेटस पैकेट स्ट्रीम करता है। हर सैंपल पर isDemo=true रहता है और क्लिनिकल आंकड़ों से अलग रखा जाता है।';
+
+  @override
+  String get virtualHwEnableToggle => 'वर्चुअल ESP32 लिंक सक्षम करें';
+
+  @override
+  String get virtualHwPausedSubtitle =>
+      'रुका हुआ — बिना हार्डवेयर लाइव जाँच के लिए चालू करें';
+
+  @override
+  String virtualHwActiveSubtitle(String mode, int tx, int seq) {
+    return 'मोड: $mode | Tx: $tx | ECG Seq: $seq';
+  }
+
+  @override
+  String get virtualHwOpenScreening => 'वर्चुअल बोर्ड के साथ जाँच खोलें';
+
+  @override
+  String get virtualHwScenarioHeading =>
+      'क्लिनिकल परिदृश्य और सिग्नल प्रोफ़ाइल';
+
+  @override
+  String get virtualHwScenarioLabel => 'रोगी परिदृश्य';
+
+  @override
+  String get virtualHwEcgProfileLabel => 'ECG सिग्नल / नॉइज़ प्रोफ़ाइल';
+
+  @override
+  String get virtualHwCommandHeading => 'फ़र्मवेयर कमांड और फ़ॉल्ट इंजेक्शन';
+
+  @override
+  String get virtualHwCmdEcg => '0x02 ECG';
+
+  @override
+  String get virtualHwCmdSpo2 => '0x01 SpO2';
+
+  @override
+  String get virtualHwCmdDual => '0x04 Dual';
+
+  @override
+  String get virtualHwCmdIdle => '0x00 Idle';
+
+  @override
+  String get virtualHwFaultLeadOff => 'AD8232 लीड-ऑफ़ फ़ॉल्ट';
+
+  @override
+  String get virtualHwFaultFingerOff => 'MAX30102 उंगली अलग';
+
+  @override
+  String get virtualHwFaultLowPerf => 'कम ऑप्टिकल परफ़्यूज़न (PI < 0.1%)';
+
+  @override
+  String get virtualHwFaultCharger => 'TP4056 चार्जर जुड़ा है (ECG बंद)';
+
+  @override
+  String get virtualHwTriggerFall => 'फ़ॉल ट्रिगर (0x02)';
+
+  @override
+  String get virtualHwTriggerStorm => 'तूफ़ान -4.2 hPa';
+
+  @override
+  String get virtualHwDropFrames => '2 ECG फ़्रेम ड्रॉप करें';
+
+  @override
+  String virtualHwLastEvent(String note) {
+    return 'अंतिम घटना: $note';
+  }
+
+  @override
+  String get virtualHwWireHeading => 'बाइनरी वायर इंस्पेक्टर';
+
+  @override
+  String get virtualHwTelemetryLabel => '0x01 टेलीमेट्री (20B):';
+
+  @override
+  String get virtualHwStatusLabel => '0x03 स्टेटस / ENV (16B):';
+
+  @override
+  String get virtualHwNoFrames => 'अभी कोई फ़्रेम नहीं भेजा गया';
+
+  @override
+  String get settingsSpo2Calibration => 'SpO₂ कैलिब्रेशन';
+
+  @override
+  String get settingsSpo2Uncalibrated =>
+      'फ़ैक्टरी मैक्सिम कर्व (अनकैलिब्रेटेड — 1.00x / 0.0%)';
+
+  @override
+  String settingsSpo2Calibrated(String scale, String offset) {
+    return 'स्केल ${scale}x, ऑफ़सेट $offset%';
+  }
+
+  @override
+  String get settingsResetToFactory => 'फ़ैक्टरी कर्व पर रीसेट करें';
+
+  @override
+  String get ecgExportCsv => '250 Hz CSV निर्यात करें';
+
+  @override
+  String get ecgNoiseHoldStill =>
+      'शोर या हलचल मिली — स्थिर रहें और लीड/उंगली का संपर्क जाँचें';
+
+  @override
+  String get patientFullName => 'पूरा नाम';
+
+  @override
+  String get patientFullNameHint => 'उदा. सुनीता देवी';
+
+  @override
+  String get patientAgeYears => 'आयु (वर्ष)';
+
+  @override
+  String get patientSex => 'लिंग';
+
+  @override
+  String get patientHeightOptional => 'ऊंचाई सेमी (वैकल्पिक)';
+
+  @override
+  String get patientWeightOptional => 'वजन किग्रा (वैकल्पिक)';
+
+  @override
+  String get patientKnownConditionsOptional => 'ज्ञात बीमारियाँ (वैकल्पिक)';
+
+  @override
+  String get patientKnownConditionsHint => 'कोई पुरानी बीमारी चुनें';
+
+  @override
+  String get patientProblemsOptional => 'वर्तमान / पिछली समस्याएँ (वैकल्पिक)';
+
+  @override
+  String get patientProblemsHint =>
+      'उदा. चलने पर सीने में भारीपन, 4 दिन से खांसी...';
+
+  @override
+  String get patientLocationOptional => 'स्थान (वैकल्पिक)';
+
+  @override
+  String get patientPhoneOptional => 'फ़ोन (वैकल्पिक)';
+
+  @override
+  String get patientNotesOptional => 'अतिरिक्त टिप्पणियाँ (वैकल्पिक)';
+
+  @override
+  String get patientRegisterButton => 'रोगी पंजीकृत करें';
+
+  @override
+  String get patientBodyProfile => 'शरीर प्रोफ़ाइल';
+
+  @override
+  String get patientReportedProblems => 'बताई गई समस्याएँ';
 }

@@ -4,14 +4,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:swasthyasetu_ai/core/providers/providers.dart';
+import 'package:swasthyasetu_ai/core/services/ble_protocol.dart';
 import 'package:swasthyasetu_ai/core/theme/app_theme.dart';
+import 'package:swasthyasetu_ai/core/utils/l10n_extensions.dart';
 import 'package:swasthyasetu_ai/core/widgets/index.dart';
+import 'package:swasthyasetu_ai/domain/models/device.dart';
 import 'package:swasthyasetu_ai/domain/models/health_sample.dart';
 import 'package:swasthyasetu_ai/domain/models/patient.dart';
+import 'package:swasthyasetu_ai/domain/models/user_account.dart';
 import 'package:swasthyasetu_ai/domain/rules/clinical_signal_analysis.dart';
+import 'package:swasthyasetu_ai/domain/rules/ecg_classifier.dart';
 import 'package:swasthyasetu_ai/domain/rules/risk_engine.dart';
 import 'package:swasthyasetu_ai/domain/rules/vitals_estimator.dart';
 import 'package:swasthyasetu_ai/domain/simulator/clinical_scenario.dart';
+import 'package:swasthyasetu_ai/features/auth/state/auth_controller.dart';
 import 'package:swasthyasetu_ai/features/screening/state/screening_draft.dart';
 import 'package:swasthyasetu_ai/features/screening/widgets/dual_waveform_sweep_monitor.dart';
 import 'package:swasthyasetu_ai/features/screening/widgets/screening_exit_button.dart';
@@ -64,6 +70,7 @@ class _MutuallyExclusiveScreeningScreenState
   double? _finalTemp;
   List<int> _finalEcg = [];
   int? _finalRr;
+  int? _finalPttMs;
   double? _finalEcgQuality;
 
   // Live sensor streams
@@ -73,8 +80,11 @@ class _MutuallyExclusiveScreeningScreenState
   int _ecgHr = 0;
   int _ppgHr = 0;
 
-  bool _leadOff = true;
-  bool _fingerOff = true;
+  bool _leadOff = false;
+  bool _fingerOff = false;
+  bool _hasModeTelemetry = false;
+  int _boardSysState = 0;
+  int _modeRetryCount = 0;
   bool _beatDetected = false;
   bool _spo2Stabilized = false;
   bool _ppgLowSignal = false;
@@ -88,9 +98,13 @@ class _MutuallyExclusiveScreeningScreenState
   AiRhythmVerdict _aiVerdict = AiRhythmVerdict.gathering;
   PhysiologicalStrain _strain = PhysiologicalStrain.initial;
   final int _restingBaselineHr = 72;
+  int _dualConcordanceCode = 0;
 
   StreamSubscription? _telemetrySub;
   StreamSubscription? _ecgSub;
+  StreamSubscription? _statusSub;
+  StreamSubscription? _virtualTelemetrySub;
+  StreamSubscription? _virtualEcgSub;
 
   @override
   void initState() {
@@ -98,89 +112,165 @@ class _MutuallyExclusiveScreeningScreenState
     _tabController = TabController(length: 3, vsync: this);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final bleService = ref.read(bleServiceProvider);
+      final virtualBoard = ref.read(virtualHardwareBoardProvider);
 
-      // Listen to 20-byte wire telemetry frames
+      if (!bleService.state.isLive && ref.read(virtualHardwareActiveProvider)) {
+        _demoMode = true;
+        _selectedScenario = virtualBoard.state.scenario;
+      }
+
+      // Listen to 20-byte wire telemetry frames (real BLE always takes precedence)
       _telemetrySub = bleService.telemetry.listen((frame) {
         if (!mounted || !_isMeasuring) return;
-        setState(() {
-          final s = frame.sample;
-          _leadOff = frame.leadOff;
-          _fingerOff = frame.fingerOff;
-          _beatDetected = s.rPeakDetected;
-          _spo2Stabilized = frame.spo2Stabilized;
-          _ppgLowSignal = frame.ppgLowSignal;
-
-          if (_activeMode == 2) {
-            // ECG mode: AD8232 electrical rate
-            if (frame.leadOff) {
-              _ecgBuffer.clear();
-              _morphology = SignalMorphology.empty;
-              _liveHr = 0;
-            } else if (s.heartRateBpm > 0) {
-              _ecgHr = s.heartRateBpm;
-              _liveHr = s.heartRateBpm;
-              _ecgHrHistory.add(_ecgHr);
-              if (_ecgHrHistory.length > 60) _ecgHrHistory.removeAt(0);
-            }
-          } else if (_activeMode == 1) {
-            // SpO2 mode: MAX30102 arterial optical pulse rate
-            if (!frame.fingerOff && s.heartRateBpm > 0 && s.spo2Percent >= 70) {
-              _ppgHr = s.heartRateBpm;
-              _liveHr = s.heartRateBpm;
-              _ppgHrHistory.add(_ppgHr);
-              if (_ppgHrHistory.length > 60) _ppgHrHistory.removeAt(0);
-              _liveSpo2 = s.spo2Percent;
-            } else if (frame.fingerOff) {
-              _liveSpo2 = 0;
-              _liveHr = 0;
-            }
-          } else if (_activeMode == 3) {
-            if (s.temperatureC > 0) _liveTemp = s.temperatureC;
-          }
-
-          if (s.rrIntervalMs >= 300 && s.rrIntervalMs <= 2500) {
-            _finalRr = s.rrIntervalMs;
-            _rrHistory.add(s.rrIntervalMs);
-            if (_rrHistory.length > 60) _rrHistory.removeAt(0);
-          }
-          if (s.ecgSignalQuality > 0) _finalEcgQuality = s.ecgSignalQuality;
-
-          // Compute AI rhythm verdict and physiological strain live
-          if (_rrHistory.length >= 4) {
-            _aiVerdict = ClinicalSignalAnalysis.classifyRhythm(
-              rrIntervals: _rrHistory,
-              ecgHeartRates: _ecgHrHistory,
-              ppgPulseRates: _ppgHrHistory,
-            );
-            _strain = ClinicalSignalAnalysis.calculatePhysiologicalStrain(
-              currentHr: _liveHr > 0 ? _liveHr : _restingBaselineHr,
-              restingBaselineHr: _restingBaselineHr,
-              rmssdMs: _aiVerdict.rmssd,
-            );
-          }
-        });
+        _handleTelemetryFrame(frame);
       });
-
-      // Listen to 250 Hz Lead I ECG waveform frames
       _ecgSub = bleService.ecg.listen((frame) {
-        if (!mounted || !_isMeasuring || _activeMode != 2) return;
-        setState(() {
-          if (_leadOff) {
-            _ecgBuffer.clear();
-            _morphology = SignalMorphology.empty;
-            return;
-          }
-          _ecgBuffer.addAll(frame.samples);
-          if (_ecgBuffer.length > 250 * 5) {
-            _ecgBuffer = _ecgBuffer.sublist(_ecgBuffer.length - 250 * 5);
-          }
-          _morphology = ClinicalSignalAnalysis.analyzeRawWaveform(
-            _ecgBuffer,
-            currentRrMs: _finalRr,
-          );
-        });
+        if (!mounted ||
+            !_isMeasuring ||
+            (_activeMode != 2 && _activeMode != 4)) {
+          return;
+        }
+        _handleEcgFrame(frame);
       });
+      _statusSub = bleService.statusStream.listen((st) {
+        if (!mounted) return;
+        setState(() => _dualConcordanceCode = st.dualConcordanceCode);
+      });
+
+      // Mirror wire frames from VirtualHardwareBoard only when active & no real BLE
+      _virtualTelemetrySub = virtualBoard.telemetry.listen((frame) {
+        if (!mounted || !_isMeasuring) return;
+        if (ref.read(bleLinkProvider).isLive ||
+            !ref.read(virtualHardwareActiveProvider)) {
+          return;
+        }
+        _handleTelemetryFrame(frame);
+      });
+      _virtualEcgSub = virtualBoard.ecg.listen((frame) {
+        if (!mounted ||
+            !_isMeasuring ||
+            (_activeMode != 2 && _activeMode != 4)) {
+          return;
+        }
+        if (ref.read(bleLinkProvider).isLive ||
+            !ref.read(virtualHardwareActiveProvider)) {
+          return;
+        }
+        _handleEcgFrame(frame);
+      });
+    });
+  }
+
+  void _handleTelemetryFrame(TelemetryFrame frame) {
+    if (_isMeasuring &&
+        _activeMode != 0 &&
+        frame.sysState != _activeMode &&
+        ref.read(bleLinkProvider).isLive &&
+        _modeRetryCount < 3) {
+      _modeRetryCount++;
+      ref
+          .read(bleServiceProvider)
+          .setMode(_activeMode, durationSec: _secondsRemaining);
+    }
+    setState(() {
+      final s = frame.sample;
+      _hasModeTelemetry = true;
+      _boardSysState = frame.sysState;
+      _leadOff = frame.leadOff;
+      _fingerOff = frame.fingerOff;
+      _beatDetected = s.rPeakDetected;
+      _spo2Stabilized = frame.spo2Stabilized;
+      _ppgLowSignal = frame.ppgLowSignal;
+
+      if (_activeMode == 2) {
+        if (frame.leadOff) {
+          // Hold prior captured valid waveform rather than erasing good beats
+          // on a momentary dry-finger micro-break; pause live HR instead.
+          _liveHr = 0;
+        } else if (s.heartRateBpm > 0) {
+          _ecgHr = s.heartRateBpm;
+          _liveHr = s.heartRateBpm;
+          _ecgHrHistory.add(_ecgHr);
+          if (_ecgHrHistory.length > 60) _ecgHrHistory.removeAt(0);
+        } else {
+          _liveHr = 0;
+        }
+      } else if (_activeMode == 1) {
+        if (!frame.fingerOff &&
+            !frame.ppgLowSignal &&
+            s.heartRateBpm > 0 &&
+            s.spo2Percent >= 50) {
+          _ppgHr = s.heartRateBpm;
+          _liveHr = s.heartRateBpm;
+          _ppgHrHistory.add(_ppgHr);
+          if (_ppgHrHistory.length > 60) _ppgHrHistory.removeAt(0);
+          _liveSpo2 = s.spo2Percent;
+        } else if (frame.fingerOff ||
+            frame.ppgLowSignal ||
+            s.heartRateBpm == 0 ||
+            s.spo2Percent < 50) {
+          _liveSpo2 = 0;
+          _liveHr = 0;
+        }
+      } else if (_activeMode == 3) {
+        if (s.temperatureC > 0) _liveTemp = s.temperatureC;
+      } else if (_activeMode == 4) {
+        if (!frame.leadOff && s.heartRateBpm > 0) {
+          _ecgHr = s.heartRateBpm;
+          _liveHr = s.heartRateBpm;
+          _ecgHrHistory.add(_ecgHr);
+          if (_ecgHrHistory.length > 60) _ecgHrHistory.removeAt(0);
+        }
+        if (!frame.fingerOff && !frame.ppgLowSignal && s.spo2Percent >= 50) {
+          _liveSpo2 = s.spo2Percent;
+          if (s.heartRateBpm > 0) {
+            _ppgHr = s.heartRateBpm;
+            _ppgHrHistory.add(_ppgHr);
+            if (_ppgHrHistory.length > 60) _ppgHrHistory.removeAt(0);
+          }
+        }
+      }
+
+      if (s.rrIntervalMs >= 300 && s.rrIntervalMs <= 2500) {
+        _finalRr = s.rrIntervalMs;
+        _rrHistory.add(s.rrIntervalMs);
+        if (_rrHistory.length > 60) _rrHistory.removeAt(0);
+      }
+      if (s.pttMs > 0) _finalPttMs = s.pttMs;
+      if (s.ecgSignalQuality > 0) _finalEcgQuality = s.ecgSignalQuality;
+
+      if (_rrHistory.length >= 4) {
+        _aiVerdict = ClinicalSignalAnalysis.classifyRhythm(
+          rrIntervals: _rrHistory,
+          ecgHeartRates: _ecgHrHistory,
+          ppgPulseRates: _ppgHrHistory,
+        );
+        _strain = ClinicalSignalAnalysis.calculatePhysiologicalStrain(
+          currentHr: _liveHr > 0 ? _liveHr : _restingBaselineHr,
+          restingBaselineHr: _restingBaselineHr,
+          rmssdMs: _aiVerdict.rmssd,
+        );
+      }
+    });
+  }
+
+  void _handleEcgFrame(EcgFrame frame) {
+    setState(() {
+      if (_leadOff) {
+        // Keep previously acquired valid QRS buffer instead of discarding on a
+        // momentary lead-off blip; just avoid appending floating ADC rail noise.
+        return;
+      }
+      _ecgBuffer.addAll(frame.samples);
+      if (_ecgBuffer.length > 250 * 5) {
+        _ecgBuffer = _ecgBuffer.sublist(_ecgBuffer.length - 250 * 5);
+      }
+      _morphology = ClinicalSignalAnalysis.analyzeRawWaveform(
+        _ecgBuffer,
+        currentRrMs: _finalRr,
+      );
     });
   }
 
@@ -190,6 +280,9 @@ class _MutuallyExclusiveScreeningScreenState
     _measurementTimer?.cancel();
     _telemetrySub?.cancel();
     _ecgSub?.cancel();
+    _statusSub?.cancel();
+    _virtualTelemetrySub?.cancel();
+    _virtualEcgSub?.cancel();
     super.dispose();
   }
 
@@ -355,15 +448,71 @@ class _MutuallyExclusiveScreeningScreenState
 
   void _startMeasurement(int mode) {
     final isLive = ref.read(bleLinkProvider).isLive;
+    final useVirtual = !isLive && ref.read(virtualHardwareActiveProvider);
+    final virtualBoard = ref.read(virtualHardwareBoardProvider);
     final random = math.Random();
+
+    if (useVirtual) {
+      virtualBoard.start();
+      final accepted = virtualBoard.sendCommand(
+        BleProtocol.buildModeCommand(mode, durationSec: mode == 3 ? 5 : 30),
+      );
+      if (!accepted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Virtual Hardware Charger Interlock: Unplug charger before ECG',
+            ),
+          ),
+        );
+        return;
+      }
+    }
 
     setState(() {
       _activeMode = mode;
       _isMeasuring = true;
       _secondsRemaining = (mode == 3) ? 5 : 30;
-      if (mode == 2) _ecgBuffer.clear();
+      _hasModeTelemetry = false;
+      _boardSysState = 0;
+      _modeRetryCount = 0;
+      _leadOff = false;
+      _fingerOff = false;
+      _liveHr = 0;
+      _liveSpo2 = 0;
+      _liveTemp = 0.0;
+      _ecgHr = 0;
+      _ppgHr = 0;
+      _spo2Stabilized = false;
+      _ppgLowSignal = false;
+      _beatDetected = false;
+      _morphology = SignalMorphology.empty;
+      _aiVerdict = AiRhythmVerdict.gathering;
+      if (mode == 1) {
+        _finalHr = null;
+        _finalSpo2 = null;
+        _finalPttMs = null;
+        _ppgHrHistory.clear();
+      } else if (mode == 2) {
+        _ecgBuffer.clear();
+        _finalEcg = [];
+        _finalRr = null;
+        _finalPttMs = null;
+        _finalEcgQuality = null;
+        _ecgHrHistory.clear();
+      } else if (mode == 4) {
+        _ecgBuffer.clear();
+        _finalEcg = [];
+        _finalRr = null;
+        _finalPttMs = null;
+        _finalEcgQuality = null;
+        _ecgHrHistory.clear();
+        _ppgHrHistory.clear();
+      } else if (mode == 3) {
+        _finalTemp = null;
+      }
 
-      if (!isLive) {
+      if (!isLive && !useVirtual) {
         if (mode == 1) {
           _liveHr = _selectedScenario.heartRateBpm;
           _liveSpo2 = _selectedScenario.spo2Percent;
@@ -386,19 +535,24 @@ class _MutuallyExclusiveScreeningScreenState
     _measurementTimer?.cancel();
     _measurementTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) return;
+      final virtualOn = !isLive && ref.read(virtualHardwareActiveProvider);
       setState(() {
         // Contact-Gated Timer: Only decrement when electrodes / finger make actual skin contact
+        final wireGated = isLive || virtualOn;
         final isContactActive =
-            !isLive ||
+            !wireGated ||
             (_activeMode == 2 && !_leadOff && _ecgBuffer.isNotEmpty) ||
-            (_activeMode == 1 && !_fingerOff && _liveHr > 0) ||
+            (_activeMode == 1 &&
+                !_fingerOff &&
+                (!isLive || _boardSysState == 1)) ||
+            (_activeMode == 4 && !_leadOff && !_fingerOff) ||
             (_activeMode == 3);
 
         if (isContactActive) {
           _secondsRemaining--;
         }
 
-        if (!isLive) {
+        if (!isLive && !virtualOn) {
           if (_activeMode == 1) {
             _liveHr = (_selectedScenario.heartRateBpm + random.nextInt(5) - 2)
                 .clamp(40, 200);
@@ -432,16 +586,30 @@ class _MutuallyExclusiveScreeningScreenState
   void _stopMeasurement() {
     _measurementTimer?.cancel();
     final isLive = ref.read(bleLinkProvider).isLive;
+    final useVirtual = !isLive && ref.read(virtualHardwareActiveProvider);
     if (isLive) {
       final bleService = ref.read(bleServiceProvider);
       bleService.setMode(0, durationSec: 0); // Return to IDLE
+    } else if (useVirtual) {
+      ref
+          .read(virtualHardwareBoardProvider)
+          .sendCommand(BleProtocol.setModeIdleCommand);
     }
 
     setState(() {
+      final isHardware = isLive || useVirtual;
       _isMeasuring = false;
       if (_activeMode == 1) {
-        _finalHr = _liveHr > 0 ? _liveHr : _selectedScenario.heartRateBpm;
-        _finalSpo2 = _liveSpo2 > 0 ? _liveSpo2 : _selectedScenario.spo2Percent;
+        // In hardware/virtual modes, only use measured values — never fall back to scenario.
+        if (isHardware) {
+          _finalHr = _liveHr > 0 ? _liveHr : null;
+          _finalSpo2 = _liveSpo2 > 0 ? _liveSpo2 : null;
+        } else {
+          _finalHr = _liveHr > 0 ? _liveHr : _selectedScenario.heartRateBpm;
+          _finalSpo2 = _liveSpo2 > 0
+              ? _liveSpo2
+              : _selectedScenario.spo2Percent;
+        }
       } else if (_activeMode == 2) {
         if (isLive) {
           _finalEcg = ref.read(bleServiceProvider).endCapture();
@@ -449,6 +617,17 @@ class _MutuallyExclusiveScreeningScreenState
             _finalEcg = List.from(_ecgBuffer);
           }
           if (_liveHr > 0) _finalHr = _liveHr;
+          if (_finalEcg.isEmpty) {
+            _finalEcgQuality = 0.0;
+            _finalRr = 0;
+          }
+        } else if (useVirtual) {
+          _finalEcg = List.from(_ecgBuffer);
+          if (_liveHr > 0) _finalHr = _liveHr;
+          if (_finalEcg.isEmpty) {
+            _finalEcgQuality = 0.0;
+            _finalRr = 0;
+          }
         } else {
           _finalEcg = _ecgBuffer.isNotEmpty
               ? List.from(_ecgBuffer)
@@ -459,68 +638,177 @@ class _MutuallyExclusiveScreeningScreenState
           _finalEcgQuality ??= _selectedScenario.ecgQuality;
           _finalHr = _selectedScenario.heartRateBpm;
         }
+      } else if (_activeMode == 4) {
+        if (isLive || useVirtual) {
+          _finalEcg = isLive
+              ? ref.read(bleServiceProvider).endCapture()
+              : List<int>.from(_ecgBuffer);
+          if (_finalEcg.isEmpty && _ecgBuffer.isNotEmpty) {
+            _finalEcg = List.from(_ecgBuffer);
+          }
+          if (_liveHr > 0) _finalHr = _liveHr;
+          if (_liveSpo2 > 0) _finalSpo2 = _liveSpo2;
+          if (_finalEcg.isEmpty) {
+            _finalEcgQuality = 0.0;
+            _finalRr = 0;
+          }
+        } else {
+          _finalEcg = _ecgBuffer.isNotEmpty
+              ? List.from(_ecgBuffer)
+              : _generateSyntheticEcgChunk(_selectedScenario.heartRateBpm);
+          _finalHr = _selectedScenario.heartRateBpm;
+          _finalSpo2 = _selectedScenario.spo2Percent;
+        }
       } else if (_activeMode == 3) {
-        _finalTemp = _liveTemp > 0 ? _liveTemp : _selectedScenario.temperatureC;
+        if (isHardware) {
+          _finalTemp = _liveTemp > 0 ? _liveTemp : null;
+        } else {
+          _finalTemp = _liveTemp > 0
+              ? _liveTemp
+              : _selectedScenario.temperatureC;
+        }
       }
       _activeMode = 0;
     });
   }
 
   void _finishScreening() {
-    final isLive = ref.read(bleLinkProvider).isLive;
-    final hr =
-        _finalHr ?? (_liveHr > 0 ? _liveHr : _selectedScenario.heartRateBpm);
-    final spo2 =
-        _finalSpo2 ??
-        (_liveSpo2 > 0 ? _liveSpo2 : _selectedScenario.spo2Percent);
-    final temp =
-        _finalTemp ??
-        (_liveTemp > 0 ? _liveTemp : _selectedScenario.temperatureC);
-
-    final ptt = 200 + (60000 / hr * 0.25).round();
+    final bleLink = ref.read(bleLinkProvider);
+    final isLive = bleLink.isLive;
+    final useVirtual = !isLive && ref.read(virtualHardwareActiveProvider);
+    final isHardware = isLive || useVirtual;
     final settings = ref.read(settingsProvider);
+
+    // In live/virtual hardware mode, use only measured values.
+    // Fall back to scenario presets only in pure interactive demo mode.
+    final hr = isHardware
+        ? (_finalHr ?? (_liveHr > 0 ? _liveHr : 0))
+        : (_finalHr ??
+              (_liveHr > 0 ? _liveHr : _selectedScenario.heartRateBpm));
+    final rawSpo2 = isHardware
+        ? (_finalSpo2 ?? (_liveSpo2 > 0 ? _liveSpo2 : 0))
+        : (_finalSpo2 ??
+              (_liveSpo2 > 0 ? _liveSpo2 : _selectedScenario.spo2Percent));
+    final spo2 = isLive && settings.isSpo2Calibrated && rawSpo2 > 0
+        ? ClinicalSignalAnalysis.calibrateSpo2(
+            rawSpo2,
+            scale: settings.spo2CalibrationScale,
+            offset: settings.spo2CalibrationOffset,
+          )
+        : rawSpo2;
+    final temp = isHardware
+        ? (_finalTemp ?? (_liveTemp > 0 ? _liveTemp : 0.0))
+        : (_finalTemp ??
+              (_liveTemp > 0 ? _liveTemp : _selectedScenario.temperatureC));
+
+    final attachedDevice = (isLive && bleLink.deviceId != null)
+        ? Device(
+            id: bleLink.deviceId!,
+            name: bleLink.deviceName ?? 'SwasthyaSetu device',
+            macAddress: bleLink.deviceId!,
+            batteryPercent: bleLink.batteryPercent ?? 100,
+            isConnected: true,
+            lastConnectedAt: DateTime.now(),
+            isDemo: false,
+          )
+        : Device.demo();
+
+    // Resolve the active patient BEFORE BP estimation and ensure a saved
+    // historical draft (e.g. from Details/Explain) never overwrites old rows.
+    final currentDraft = ref.read(screeningDraftProvider);
+    final isDemoSession =
+        !isLive ||
+        _demoMode ||
+        (currentDraft.hasPatient &&
+            !currentDraft.isSaved &&
+            currentDraft.isDemoDevice);
+    var attachedPatient = currentDraft.patient;
+    attachedPatient ??= ref.read(myPatientProvider).valueOrNull;
+    attachedPatient ??= Patient.create(
+      id: 'PT-${DateTime.now().millisecondsSinceEpoch}',
+      name: 'Walk-In Patient',
+      age: 35,
+      sex: 'M',
+      isDemo: isDemoSession,
+    );
+    if (!currentDraft.hasPatient || currentDraft.isSaved) {
+      ref
+          .read(screeningDraftProvider.notifier)
+          .begin(patient: attachedPatient, device: attachedDevice);
+    }
+
+    // Use real hardware/virtual-board measured PTT when available; never
+    // synthesize fake PTT solely from heart rate when dual sensors didn't measure it.
+    final ptt = (_finalPttMs != null && _finalPttMs! > 0) ? _finalPttMs! : 0;
     final bpEst = VitalsEstimator.estimateBP(
       pttMs: ptt,
       heartRate: hr,
+      age: attachedPatient.age,
+      bmi: attachedPatient.bmi,
       calibratedSystolic: settings.bpCalibrationSystolic,
       calibratedDiastolic: settings.bpCalibrationDiastolic,
     );
+
+    // Only score ECG waveform rules when ECG was actually captured (or in demo preset).
+    final hasEcg = isHardware
+        ? _finalEcg.isNotEmpty
+        : (_finalEcg.isNotEmpty || _demoMode);
+    final computedWaveformSqi = _finalEcg.isNotEmpty
+        ? (_morphology.sqi > 0
+                  ? _morphology.sqi
+                  : ClinicalSignalAnalysis.analyzeRawWaveform(_finalEcg).sqi) /
+              100.0
+        : 0.0;
+    final ecgQuality = hasEcg
+        ? (_finalEcgQuality ??
+              (isLive ? computedWaveformSqi : _selectedScenario.ecgQuality))
+        : 0.0;
+    final rrMs = hasEcg && hr > 0
+        ? (_finalRr != null && _finalRr! > 0 ? _finalRr! : (60000 / hr).round())
+        : 0;
+    final rPeakDetected = hasEcg
+        ? (_finalEcg.isNotEmpty
+              ? (_beatDetected || rrMs > 0)
+              : !_selectedScenario.isArrhythmia)
+        : false;
+    final ecgLabel = EcgClassifier.classify(
+      heartRate: hr,
+      quality: ecgQuality,
+      rrIntervalMs: rrMs,
+      rrIntervals: _rrHistory,
+    );
+    final rhythmIrregular =
+        hasEcg &&
+        (ecgLabel == 'IRREGULAR' ||
+            _aiVerdict.rhythm.toUpperCase().contains('AFIB') ||
+            _aiVerdict.rhythm.toUpperCase().contains('IRREGULAR') ||
+            (!isLive && !useVirtual && _selectedScenario.isArrhythmia));
 
     final sample = HealthSample(
       timestamp: DateTime.now().millisecondsSinceEpoch,
       heartRateBpm: hr,
       spo2Percent: spo2,
       temperatureC: temp,
-      ecgSignalQuality: _finalEcgQuality ?? _selectedScenario.ecgQuality,
-      rPeakDetected: false,
-      rrIntervalMs: _finalRr ?? (60000 / hr).round(),
+      ecgSignalQuality: ecgQuality,
+      rPeakDetected: rPeakDetected,
+      rrIntervalMs: rrMs,
       pttMs: ptt,
-      estimatedSystolic: isLive ? bpEst.systolic : _selectedScenario.systolicBp,
-      estimatedDiastolic: isLive
+      estimatedSystolic: (isLive || useVirtual)
+          ? bpEst.systolic
+          : _selectedScenario.systolicBp,
+      estimatedDiastolic: (isLive || useVirtual)
           ? bpEst.diastolic
           : _selectedScenario.diastolicBp,
-      estimatedGlucose: isLive ? 0 : _selectedScenario.estimatedGlucose,
-      bpConfidence: isLive ? bpEst.confidence : 'SIMULATED',
-      glucoseConfidence: isLive ? 'UNMEASURED' : 'SIMULATED',
+      estimatedGlucose: (isLive || useVirtual)
+          ? 0
+          : _selectedScenario.estimatedGlucose,
+      bpConfidence: (isLive || useVirtual) ? bpEst.confidence : 'SIMULATED',
+      glucoseConfidence: (isLive || useVirtual) ? 'UNMEASURED' : 'SIMULATED',
       batteryPercent: ref.read(bleServiceProvider).state.batteryPercent ?? 100,
-      isDemo: !isLive,
+      isDemo: isDemoSession,
     );
 
-    // Ensure draft has a patient attached so TriageResultScreen persists to SQLite
-    if (!ref.read(screeningDraftProvider).hasPatient) {
-      ref
-          .read(screeningDraftProvider.notifier)
-          .begin(
-            patient: Patient.create(
-              id: 'PT-${DateTime.now().millisecondsSinceEpoch}',
-              name: 'Walk-In Patient',
-              age: 35,
-              sex: 'M',
-            ),
-          );
-    }
-
-    if (!isLive &&
+    if (!isHardware &&
         _selectedScenario.typicalSymptoms.isNotEmpty &&
         ref.read(screeningDraftProvider).symptoms.isEmpty) {
       ref
@@ -530,7 +818,13 @@ class _MutuallyExclusiveScreeningScreenState
 
     ref
         .read(screeningDraftProvider.notifier)
-        .setSample(sample, ecgSamples: _finalEcg, ecgSampleRate: 250);
+        .setSample(
+          sample,
+          ecgSamples: _finalEcg,
+          ecgSampleRate: 250,
+          rrIntervals: List<int>.from(_rrHistory),
+          rhythmIrregular: rhythmIrregular,
+        );
     context.go('/screening/symptoms', extra: {'liveSample': sample});
   }
 
@@ -547,7 +841,11 @@ class _MutuallyExclusiveScreeningScreenState
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () {
             if (_isMeasuring) _stopMeasurement();
-            context.go('/home');
+            ref.read(screeningDraftProvider.notifier).clear();
+            final account = ref.read(authStateProvider).account;
+            context.go(
+              account?.role == UserRole.patient ? '/my-health' : '/home',
+            );
           },
         ),
         actions: [
@@ -686,8 +984,42 @@ class _MutuallyExclusiveScreeningScreenState
       liveContent: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Dual-Source Consensus Banner
-          if (deltaHr != null)
+          // Dual-Source Consensus Banner / Motion Noise Alert
+          if (ClinicalSignalAnalysis.isDualMotionNoiseCode(
+            _dualConcordanceCode,
+          ))
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEF4444).withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: const Color(0xFFEF4444).withValues(alpha: 0.45),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.warning_amber_rounded,
+                    size: 16,
+                    color: Color(0xFFEF4444),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      context.l10n.ecgNoiseHoldStill,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFEF4444),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else if (deltaHr != null)
             Container(
               margin: const EdgeInsets.only(bottom: 12),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -733,13 +1065,28 @@ class _MutuallyExclusiveScreeningScreenState
             ),
 
           // Real-Time Arterial Pulse Waveform Monitor
-          DualWaveformSweepMonitor(
-            heartRate: (_liveHr > 0 ? _liveHr : (_finalHr ?? 72)).toDouble(),
-            spo2: (_liveSpo2 > 0 ? _liveSpo2 : (_finalSpo2 ?? 98)).toDouble(),
-            isLive: !_demoMode,
-            activeMode: 1,
-            fingerOff: _fingerOff,
-            beatDetected: _beatDetected,
+          Builder(
+            builder: (context) {
+              final isWireGated =
+                  ref.watch(bleLinkProvider).isLive ||
+                  ref.watch(virtualHardwareActiveProvider);
+              final isUiPresetDemo = _demoMode && !isWireGated;
+              return DualWaveformSweepMonitor(
+                heartRate: (_isMeasuring && _activeMode == 1)
+                    ? (_liveHr > 0 ? _liveHr.toDouble() : 0.0)
+                    : (isUiPresetDemo ? (_finalHr?.toDouble() ?? 0.0) : 0.0),
+                spo2: (_isMeasuring && _activeMode == 1)
+                    ? (_liveSpo2 > 0 ? _liveSpo2.toDouble() : 0.0)
+                    : (isUiPresetDemo ? (_finalSpo2?.toDouble() ?? 0.0) : 0.0),
+                isLive: isWireGated || !_demoMode,
+                activeMode: _isMeasuring && _activeMode == 1 ? 1 : 0,
+                fingerOff: (_isMeasuring && _activeMode == 1)
+                    ? (_hasModeTelemetry && _fingerOff)
+                    : (isWireGated || !_demoMode),
+                ppgLowSignal: _ppgLowSignal,
+                beatDetected: _beatDetected,
+              );
+            },
           ),
           const SizedBox(height: 12),
 
@@ -841,18 +1188,36 @@ class _MutuallyExclusiveScreeningScreenState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // Real-time Lead I ECG Oscilloscope
-          DualWaveformSweepMonitor(
-            heartRate: (_liveHr > 0 ? _liveHr : (_finalHr ?? 72)).toDouble(),
-            spo2: (_liveSpo2 > 0 ? _liveSpo2 : (_finalSpo2 ?? 98)).toDouble(),
-            isLive: !_demoMode,
-            activeMode: 2,
-            rawEcgSamples: _ecgBuffer,
-            leadOff: _leadOff,
-            qrsWidthMs: _morphology.qrsWidthMs,
-            qtcMs: _morphology.qtcMs,
-            sqi: _morphology.sqi,
-            rhythmName: _aiVerdict.rhythm,
-            aiConfidence: _aiVerdict.confidence,
+          Builder(
+            builder: (context) {
+              final isWireGated =
+                  ref.watch(bleLinkProvider).isLive ||
+                  ref.watch(virtualHardwareActiveProvider);
+              final isUiPresetDemo = _demoMode && !isWireGated;
+              return DualWaveformSweepMonitor(
+                heartRate: (_isMeasuring && _activeMode == 2)
+                    ? (_liveHr > 0
+                          ? _liveHr.toDouble()
+                          : (isUiPresetDemo
+                                ? _selectedScenario.heartRateBpm.toDouble()
+                                : 0.0))
+                    : (isUiPresetDemo ? (_finalHr?.toDouble() ?? 0.0) : 0.0),
+                spo2: 0.0, // PPG not relevant in ECG mode
+                isLive: isWireGated || !_demoMode,
+                activeMode: _isMeasuring && _activeMode == 2 ? 2 : 0,
+                rawEcgSamples: (_isMeasuring && _activeMode == 2)
+                    ? _ecgBuffer
+                    : const <int>[],
+                leadOff: (_isMeasuring && _activeMode == 2)
+                    ? (_hasModeTelemetry && _leadOff)
+                    : (isWireGated || !_demoMode),
+                qrsWidthMs: _morphology.qrsWidthMs,
+                qtcMs: _morphology.qtcMs,
+                sqi: _morphology.sqi,
+                rhythmName: _aiVerdict.rhythm,
+                aiConfidence: _aiVerdict.confidence,
+              );
+            },
           ),
           const SizedBox(height: 12),
 
@@ -887,11 +1252,24 @@ class _MutuallyExclusiveScreeningScreenState
                         fontFamily: 'monospace',
                         color: _morphology.sqi >= 80
                             ? const Color(0xFF10B981)
-                            : const Color(0xFFF59E0B),
+                            : (_morphology.hasNoiseWarning
+                                  ? const Color(0xFFEF4444)
+                                  : const Color(0xFFF59E0B)),
                       ),
                     ),
                   ],
                 ),
+                if (_morphology.hasNoiseWarning) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    context.l10n.ecgNoiseHoldStill,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFFEF4444),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
@@ -1137,6 +1515,13 @@ class _MutuallyExclusiveScreeningScreenState
   }) {
     bool isThisMeasuring = _isMeasuring && _activeMode == mode;
     bool isOtherMeasuring = _isMeasuring && _activeMode != mode;
+    final wireGated =
+        ref.watch(bleLinkProvider).isLive ||
+        ref.watch(virtualHardwareActiveProvider);
+    final showPaused =
+        wireGated &&
+        _hasModeTelemetry &&
+        ((mode == 2 && _leadOff) || (mode == 1 && _fingerOff));
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(AppTheme.spacingMd),
@@ -1161,10 +1546,7 @@ class _MutuallyExclusiveScreeningScreenState
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color:
-                        (ref.watch(bleLinkProvider).isLive &&
-                            ((mode == 2 && _leadOff) ||
-                                (mode == 1 && _fingerOff)))
+                    color: showPaused
                         ? Colors.amber.withValues(alpha: 0.2)
                         : theme.colorScheme.primaryContainer,
                     borderRadius: BorderRadius.circular(AppTheme.radiusFull),
@@ -1173,16 +1555,11 @@ class _MutuallyExclusiveScreeningScreenState
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        (ref.watch(bleLinkProvider).isLive &&
-                                ((mode == 2 && _leadOff) ||
-                                    (mode == 1 && _fingerOff)))
+                        showPaused
                             ? Icons.pause_circle_rounded
                             : Icons.play_arrow_rounded,
                         size: 14,
-                        color:
-                            (ref.watch(bleLinkProvider).isLive &&
-                                ((mode == 2 && _leadOff) ||
-                                    (mode == 1 && _fingerOff)))
+                        color: showPaused
                             ? Colors.amber[800]
                             : theme.colorScheme.primary,
                       ),
@@ -1191,10 +1568,7 @@ class _MutuallyExclusiveScreeningScreenState
                         '${_secondsRemaining}s',
                         style: theme.textTheme.labelMedium?.copyWith(
                           fontWeight: FontWeight.bold,
-                          color:
-                              (ref.watch(bleLinkProvider).isLive &&
-                                  ((mode == 2 && _leadOff) ||
-                                      (mode == 1 && _fingerOff)))
+                          color: showPaused
                               ? Colors.amber[900]
                               : theme.colorScheme.onPrimaryContainer,
                         ),
@@ -1208,8 +1582,7 @@ class _MutuallyExclusiveScreeningScreenState
           const SizedBox(height: 12),
 
           if (isThisMeasuring) ...[
-            if (ref.watch(bleLinkProvider).isLive &&
-                ((mode == 2 && _leadOff) || (mode == 1 && _fingerOff))) ...[
+            if (showPaused) ...[
               Container(
                 margin: const EdgeInsets.only(bottom: 10),
                 padding: const EdgeInsets.symmetric(
@@ -1248,7 +1621,9 @@ class _MutuallyExclusiveScreeningScreenState
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: LinearProgressIndicator(
-                value: (30 - _secondsRemaining) / 30,
+                value: _activeMode == 3
+                    ? (5 - _secondsRemaining) / 5
+                    : (30 - _secondsRemaining) / 30,
                 minHeight: 4,
                 backgroundColor: theme.colorScheme.surfaceContainerHighest,
                 color: theme.colorScheme.primary,

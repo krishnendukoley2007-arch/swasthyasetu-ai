@@ -9,6 +9,7 @@ import 'package:swasthyasetu_ai/core/services/ble_service.dart';
 import 'package:swasthyasetu_ai/core/services/permission_service.dart';
 import 'package:swasthyasetu_ai/core/theme/app_theme.dart';
 import 'package:swasthyasetu_ai/core/theme/clinical_palette.dart';
+import 'package:swasthyasetu_ai/core/utils/l10n_extensions.dart';
 import 'package:swasthyasetu_ai/core/widgets/index.dart';
 import 'package:swasthyasetu_ai/data/repositories/device_repository.dart';
 import 'package:swasthyasetu_ai/domain/models/device.dart';
@@ -190,7 +191,10 @@ class _DeviceScanScreenState extends ConsumerState<DeviceScanScreen> {
           const AppSpacing.vlg(),
           // Deliberately last, deliberately a different colour, deliberately not
           // in the list above.
-          _DemoModeSection(onStart: () => _openConnection(demo: true)),
+          _DemoModeSection(
+            onStart: () => _openConnection(demo: true),
+            onVirtualConsole: () => context.push('/devices/virtual-hardware'),
+          ),
         ],
       ),
     );
@@ -564,8 +568,12 @@ class _NearbyEmptyState extends StatelessWidget {
 /// number appears, not after they have written it in a register.
 class _DemoModeSection extends StatelessWidget {
   final VoidCallback onStart;
+  final VoidCallback onVirtualConsole;
 
-  const _DemoModeSection({required this.onStart});
+  const _DemoModeSection({
+    required this.onStart,
+    required this.onVirtualConsole,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -622,6 +630,13 @@ class _DemoModeSection extends StatelessWidget {
               backgroundColor: theme.colorScheme.tertiary,
               foregroundColor: theme.colorScheme.onTertiary,
             ),
+          ),
+          const AppSpacing.vsm(),
+          AppOutlinedButton(
+            label: context.l10n.virtualHwEmulatorButton,
+            icon: const Icon(Icons.developer_board_rounded, size: 20),
+            minHeight: 48,
+            onPressed: onVirtualConsole,
           ),
         ],
       ),

@@ -106,6 +106,8 @@ class ExplanationRepository {
   Future<List<RetrievedChunk>> relevantGuidelines(
     TriageAssessment assessment, {
     int limit = 3,
+    String? symptomNotes,
+    PatientProfileContext? profile,
   }) async {
     final index = await retriever();
     if (index.isEmpty) return const [];
@@ -113,7 +115,13 @@ class ExplanationRepository {
     return index.search(
       // Same tokeniser as the seed step. A different one here and nothing ever
       // matches, silently.
-      queryTerms: SeedService.tokenise(OfflineExplainer.queryFor(assessment)),
+      queryTerms: SeedService.tokenise(
+        OfflineExplainer.queryFor(
+          assessment,
+          symptomNotes: symptomNotes,
+          profile: profile,
+        ),
+      ),
       ruleIds: assessment.ruleIds,
       limit: limit,
     );
@@ -132,6 +140,8 @@ class ExplanationRepository {
     bool preferOnline = true,
     bool forceRefresh = false,
     PatientProfileContext? profile,
+    String? symptomDuration,
+    String? symptomNotes,
   }) async {
     if (screeningId != null && !forceRefresh) {
       final cached = await _readCache(screeningId, audience);
@@ -146,6 +156,8 @@ class ExplanationRepository {
         languageCode: languageCode,
         audience: audience,
         profile: profile,
+        symptomDuration: symptomDuration,
+        symptomNotes: symptomNotes,
       );
       if (online != null) return online;
       // Fell through: no key, no network, timeout, or unusable response. Not an
@@ -157,6 +169,9 @@ class ExplanationRepository {
       screeningId: screeningId,
       patientName: patientName,
       audience: audience,
+      profile: profile,
+      symptomDuration: symptomDuration,
+      symptomNotes: symptomNotes,
     );
   }
 
@@ -179,8 +194,15 @@ class ExplanationRepository {
     String? screeningId,
     String? patientName,
     Audience audience = Audience.nurse,
+    PatientProfileContext? profile,
+    String? symptomDuration,
+    String? symptomNotes,
   }) async {
-    final retrieved = await relevantGuidelines(assessment);
+    final retrieved = await relevantGuidelines(
+      assessment,
+      symptomNotes: symptomNotes,
+      profile: profile,
+    );
     final citations = retrieved
         .map((r) => r.chunk.citation)
         .toList(growable: false);
@@ -189,6 +211,9 @@ class ExplanationRepository {
       assessment: assessment,
       retrieved: retrieved,
       patientName: patientName,
+      symptomDuration: symptomDuration,
+      symptomNotes: symptomNotes,
+      profile: profile,
     );
 
     await _writeCache(
@@ -220,10 +245,16 @@ class ExplanationRepository {
     String? languageCode,
     Audience audience = Audience.nurse,
     PatientProfileContext? profile,
+    String? symptomDuration,
+    String? symptomNotes,
   }) async {
     if (!_gemini.isConfigured) return null;
 
-    final retrieved = await relevantGuidelines(assessment);
+    final retrieved = await relevantGuidelines(
+      assessment,
+      symptomNotes: symptomNotes,
+      profile: profile,
+    );
     final citations = retrieved
         .map((r) => r.chunk.citation)
         .toList(growable: false);
@@ -235,6 +266,8 @@ class ExplanationRepository {
       languageCode: languageCode,
       audience: audience,
       profile: profile,
+      symptomDuration: symptomDuration,
+      symptomNotes: symptomNotes,
     );
     if (online == null) return null;
 
@@ -256,15 +289,22 @@ class ExplanationRepository {
   }
 
   /// Symptom follow-up. Answers online via Gemini when configured, or seamlessly
-  /// falls back to on-device clinical guidelines and rules.
-  Future<String?> answerQuestion({
+  /// falls back to on-device clinical guidelines and rules while reporting which tier answered.
+  Future<({String text, ExplanationSource source})?> answerQuestionWithSource({
     required TriageAssessment assessment,
     required String question,
     Audience audience = Audience.nurse,
     String? languageCode,
     PatientProfileContext? profile,
+    String? symptomDuration,
+    String? symptomNotes,
   }) async {
-    final retrieved = await relevantGuidelines(assessment, limit: 2);
+    final retrieved = await relevantGuidelines(
+      assessment,
+      limit: 3,
+      symptomNotes: '$question ${symptomNotes ?? ''}'.trim(),
+      profile: profile,
+    );
     try {
       final online = await _gemini.answerQuestion(
         assessment: assessment,
@@ -273,19 +313,47 @@ class ExplanationRepository {
         audience: audience,
         languageCode: languageCode,
         profile: profile,
+        symptomDuration: symptomDuration,
+        symptomNotes: symptomNotes,
       );
       if (online != null && online.trim().isNotEmpty) {
-        return online.trim();
+        return (text: online.trim(), source: ExplanationSource.gemini);
       }
     } catch (_) {
       // Fall through to on-device guidelines
     }
 
-    return OfflineExplainer.answerClinicalQuestion(
+    final offline = OfflineExplainer.answerClinicalQuestion(
       assessment: assessment,
       question: question,
       retrieved: retrieved,
+      symptomDuration: symptomDuration,
+      symptomNotes: symptomNotes,
+      profile: profile,
     );
+    return (text: offline, source: ExplanationSource.offline);
+  }
+
+  /// Symptom follow-up text-only wrapper preserving existing callers.
+  Future<String?> answerQuestion({
+    required TriageAssessment assessment,
+    required String question,
+    Audience audience = Audience.nurse,
+    String? languageCode,
+    PatientProfileContext? profile,
+    String? symptomDuration,
+    String? symptomNotes,
+  }) async {
+    final res = await answerQuestionWithSource(
+      assessment: assessment,
+      question: question,
+      audience: audience,
+      languageCode: languageCode,
+      profile: profile,
+      symptomDuration: symptomDuration,
+      symptomNotes: symptomNotes,
+    );
+    return res?.text;
   }
 
   /// Which audience a cached row was written for.

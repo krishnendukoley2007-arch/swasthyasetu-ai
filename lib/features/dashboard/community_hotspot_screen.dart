@@ -19,6 +19,8 @@ const _kFilterCardiac = 'Cardiac';
 const _kEmptyClustersTitle = 'No hotspots matching filter';
 const _kEmptyClustersBody =
     'No regional alert clusters recorded in this category.';
+const _kLocationOffMessage =
+    'Location is OFF, so there is no map. Turn on Location Consent in Settings to view regional hotspots.';
 
 /// Displays regional early-warning health clusters on an offline tile map.
 ///
@@ -37,6 +39,7 @@ class _CommunityHotspotScreenState
   String _selectedCategory = _kFilterAll;
   List<CommunityHotspotCluster> _clusters = [];
   bool _isLoading = true;
+  TileCoverage _coverage = TileCoverage.loading;
 
   @override
   void initState() {
@@ -71,8 +74,6 @@ class _CommunityHotspotScreenState
     switch (riskBand.toUpperCase()) {
       case 'RED':
         return AppTheme.riskRed;
-      case 'ORANGE':
-        return AppTheme.tertiaryAmber;
       case 'YELLOW':
         return AppTheme.riskYellow;
       default:
@@ -192,18 +193,59 @@ class _CommunityHotspotScreenState
                   ),
                   const SizedBox(height: AppTheme.spacingMd),
 
-                  // Map Container
-                  Container(
-                    height: 240,
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                      border: Border.all(
-                        color: theme.colorScheme.outlineVariant,
+                  // Map Container (Mandate: Location Consent & Coverage Honesty)
+                  if (!ref.watch(settingsProvider).locationConsent)
+                    AppCard(
+                      padding: const EdgeInsets.all(AppTheme.spacingMd),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.location_off_outlined,
+                            size: 20,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: AppTheme.spacingSm),
+                          Expanded(
+                            child: Text(
+                              _kLocationOffMessage,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                height: 1.4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else ...[
+                    Container(
+                      height: 240,
+                      clipBehavior: Clip.antiAlias,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+                        border: Border.all(
+                          color: theme.colorScheme.outlineVariant,
+                        ),
+                      ),
+                      child: OfflineTileMap(
+                        markers: markers,
+                        onCoverage: (coverage) {
+                          if (mounted) setState(() => _coverage = coverage);
+                        },
                       ),
                     ),
-                    child: OfflineTileMap(markers: markers),
-                  ),
+                    const SizedBox(height: AppTheme.spacingXs),
+                    Text(
+                      coverageCaption(
+                        _coverage,
+                        ref.watch(mapPacksProvider).valueOrNull,
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: AppTheme.spacingMd),
 
                   // Privacy banner
@@ -312,11 +354,6 @@ class _CommunityHotspotScreenState
               children: [
                 if (cluster.redCount > 0)
                   _buildCountChip('${cluster.redCount} Red', AppTheme.riskRed),
-                if (cluster.orangeCount > 0)
-                  _buildCountChip(
-                    '${cluster.orangeCount} Orange',
-                    AppTheme.tertiaryAmber,
-                  ),
                 if (cluster.yellowCount > 0)
                   _buildCountChip(
                     '${cluster.yellowCount} Yellow',

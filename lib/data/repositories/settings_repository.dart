@@ -75,6 +75,11 @@ abstract final class SettingKeys {
   static const bpCalibrationSystolic = 'bp.calibrationSystolic';
   static const bpCalibrationDiastolic = 'bp.calibrationDiastolic';
   static const bpCalibrationAt = 'bp.calibrationAt';
+
+  /// Optional paired-oximeter linear SpO2 calibration (`raw * scale + offset`).
+  /// Defaults strictly to factory Maxim curve (`scale = 1.0`, `offset = 0.0`).
+  static const spo2CalibrationScale = 'spo2.calibrationScale';
+  static const spo2CalibrationOffset = 'spo2.calibrationOffset';
 }
 
 /// The full settings snapshot. Read once into memory at startup — these are all
@@ -125,11 +130,20 @@ class AppSettingsSnapshot {
   final int? bpCalibrationDiastolic;
   final DateTime? bpCalibrationAt;
 
+  /// Optional linear SpO2 calibration (`raw * scale + offset`).
+  /// Factory Maxim curve (`1.0` / `0.0`) unless explicitly calibrated.
+  final double spo2CalibrationScale;
+  final double spo2CalibrationOffset;
+
   bool get isBpCalibrated =>
       bpCalibrationSystolic != null &&
       bpCalibrationDiastolic != null &&
       bpCalibrationSystolic! > 0 &&
       bpCalibrationDiastolic! > 0;
+
+  bool get isSpo2Calibrated =>
+      (spo2CalibrationScale - 1.0).abs() > 1e-4 ||
+      spo2CalibrationOffset.abs() > 1e-4;
 
   const AppSettingsSnapshot({
     this.locale = const Locale('en'),
@@ -157,6 +171,8 @@ class AppSettingsSnapshot {
     this.bpCalibrationSystolic,
     this.bpCalibrationDiastolic,
     this.bpCalibrationAt,
+    this.spo2CalibrationScale = 1.0,
+    this.spo2CalibrationOffset = 0.0,
   });
 
   factory AppSettingsSnapshot.fromMap(Map<String, String> m) {
@@ -201,6 +217,10 @@ class AppSettingsSnapshot {
         m[SettingKeys.bpCalibrationDiastolic] ?? '',
       ),
       bpCalibrationAt: DateTime.tryParse(m[SettingKeys.bpCalibrationAt] ?? ''),
+      spo2CalibrationScale:
+          double.tryParse(m[SettingKeys.spo2CalibrationScale] ?? '') ?? 1.0,
+      spo2CalibrationOffset:
+          double.tryParse(m[SettingKeys.spo2CalibrationOffset] ?? '') ?? 0.0,
     );
   }
 
@@ -244,6 +264,8 @@ class AppSettingsSnapshot {
     int? bpCalibrationSystolic,
     int? bpCalibrationDiastolic,
     DateTime? bpCalibrationAt,
+    double? spo2CalibrationScale,
+    double? spo2CalibrationOffset,
   }) => AppSettingsSnapshot(
     locale: locale ?? this.locale,
     themeMode: themeMode ?? this.themeMode,
@@ -271,6 +293,8 @@ class AppSettingsSnapshot {
     bpCalibrationDiastolic:
         bpCalibrationDiastolic ?? this.bpCalibrationDiastolic,
     bpCalibrationAt: bpCalibrationAt ?? this.bpCalibrationAt,
+    spo2CalibrationScale: spo2CalibrationScale ?? this.spo2CalibrationScale,
+    spo2CalibrationOffset: spo2CalibrationOffset ?? this.spo2CalibrationOffset,
   );
 }
 
@@ -347,6 +371,14 @@ class SettingsRepository {
     await setString(
       SettingKeys.bpCalibrationAt,
       DateTime.now().toIso8601String(),
+    );
+  }
+
+  Future<void> saveSpo2Calibration(double scale, double offset) async {
+    await setString(SettingKeys.spo2CalibrationScale, scale.toStringAsFixed(3));
+    await setString(
+      SettingKeys.spo2CalibrationOffset,
+      offset.toStringAsFixed(2),
     );
   }
 }

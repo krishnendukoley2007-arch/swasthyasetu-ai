@@ -159,6 +159,15 @@ class _FakeSettingsController extends StateNotifier<AppSettingsSnapshot>
   }
 
   @override
+  Future<void> saveSpo2Calibration(double scale, double offset) async {
+    calls.add('saveSpo2Calibration:$scale/$offset');
+    state = state.copyWith(
+      spo2CalibrationScale: scale,
+      spo2CalibrationOffset: offset,
+    );
+  }
+
+  @override
   Future<void> refresh() async {}
 }
 

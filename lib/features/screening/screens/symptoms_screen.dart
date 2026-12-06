@@ -21,9 +21,38 @@ class _SymptomsScreenState extends ConsumerState<SymptomsScreen> {
   final TextEditingController _notesController = TextEditingController();
   String _selectedDuration = '1-3 days';
   HealthSample? _liveSample;
+  bool _hydratedFromDraft = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _notesController.addListener(_onNotesChanged);
+  }
+
+  void _onNotesChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_hydratedFromDraft) return;
+    _hydratedFromDraft = true;
+    final draft = ref.read(screeningDraftProvider);
+    if (draft.symptoms.isNotEmpty) {
+      _selectedSymptoms.addAll(draft.symptoms);
+    }
+    if (draft.symptomDuration != null && draft.symptomDuration!.isNotEmpty) {
+      _selectedDuration = draft.symptomDuration!;
+    }
+    if (draft.symptomNotes != null && draft.symptomNotes!.isNotEmpty) {
+      _notesController.text = draft.symptomNotes!;
+    }
+  }
 
   @override
   void dispose() {
+    _notesController.removeListener(_onNotesChanged);
     _notesController.dispose();
     super.dispose();
   }
@@ -76,7 +105,8 @@ class _SymptomsScreenState extends ConsumerState<SymptomsScreen> {
   @override
   Widget build(BuildContext context) {
     final extra = GoRouterState.of(context).extra as Map<String, dynamic>?;
-    _liveSample = extra?['liveSample'] as HealthSample?;
+    final draftSample = ref.watch(screeningDraftProvider).sample;
+    _liveSample = (extra?['liveSample'] as HealthSample?) ?? draftSample;
     final l10n = context.l10n;
 
     return AppPageScaffold(
@@ -303,7 +333,7 @@ class _SymptomsScreenState extends ConsumerState<SymptomsScreen> {
             child: AppButton(
               label: context.l10n.symptomsContinue,
               icon: const Icon(Icons.arrow_forward_rounded),
-              onPressed: _selectedSymptoms.isEmpty ? null : _proceedToTriage,
+              onPressed: _proceedToTriage,
             ),
           ),
         ],

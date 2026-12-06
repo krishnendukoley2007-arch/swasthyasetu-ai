@@ -67,7 +67,7 @@ class ScreeningModeDialog extends StatelessWidget {
               icon: Icons.checklist_rounded,
               onTap: () {
                 Navigator.of(context).pop();
-                context.push('/screening/sequential');
+                context.push('/screening/live');
               },
             ),
 

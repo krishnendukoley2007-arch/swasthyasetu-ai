@@ -11,6 +11,7 @@ import 'package:swasthyasetu_ai/features/trends/screens/trends_screen.dart';
 import 'package:swasthyasetu_ai/features/devices/screens/device_connection_screen.dart';
 import 'package:swasthyasetu_ai/features/devices/screens/device_diagnostics_screen.dart';
 import 'package:swasthyasetu_ai/features/devices/screens/device_scan_screen.dart';
+import 'package:swasthyasetu_ai/features/devices/screens/virtual_hardware_screen.dart';
 import 'package:swasthyasetu_ai/features/history/screens/screening_details_screen.dart';
 import 'package:swasthyasetu_ai/features/history/screens/screening_history_screen.dart';
 import 'package:swasthyasetu_ai/features/patients/screens/add_patient_screen.dart';
@@ -25,6 +26,11 @@ import 'package:swasthyasetu_ai/features/screening/screens/triage_result_screen.
 import 'package:swasthyasetu_ai/features/settings/screens/settings_screen.dart';
 import 'package:swasthyasetu_ai/features/sync/screens/pending_sync_screen.dart';
 import 'package:swasthyasetu_ai/features/dashboard/community_hotspot_screen.dart';
+import 'package:swasthyasetu_ai/features/dashboard/screens/general_ai_chat_screen.dart';
+import 'package:swasthyasetu_ai/features/community/screens/community_dashboard_screen.dart';
+import 'package:swasthyasetu_ai/features/screening/screens/heat_guardian_screen.dart';
+import 'package:swasthyasetu_ai/features/screening/screens/air_pollution_guardian_screen.dart';
+import 'package:swasthyasetu_ai/features/screening/screens/overnight_guardian_screen.dart';
 
 import 'support/harness.dart';
 
@@ -101,9 +107,22 @@ final List<_ScreenCase> _cases = [
   _ScreenCase('device scan', () => const DeviceScanScreen()),
   _ScreenCase('device connection', () => const DeviceConnectionScreen()),
   _ScreenCase('device diagnostics', () => const DeviceDiagnosticsScreen()),
+  _ScreenCase(
+    'virtual hardware',
+    () => const VirtualHardwareScreen(),
+    frames: 6,
+  ),
   _ScreenCase('pending sync', () => const PendingSyncScreen()),
   _ScreenCase('settings', () => const SettingsScreen()),
   _ScreenCase('community hotspot', () => const CommunityHotspotScreen()),
+  _ScreenCase('community dashboard', () => const CommunityDashboardScreen()),
+  _ScreenCase('general ai chat', () => const GeneralAiChatScreen()),
+  _ScreenCase('heat guardian', () => const HeatGuardianScreen()),
+  _ScreenCase(
+    'air pollution guardian',
+    () => const AirPollutionGuardianScreen(),
+  ),
+  _ScreenCase('overnight guardian', () => const OvernightGuardianScreen()),
 ];
 
 void main() {

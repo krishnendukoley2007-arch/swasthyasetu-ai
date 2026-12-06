@@ -728,10 +728,15 @@ class BleService {
       mode,
       durationSec: durationSec,
     );
-    try {
-      await _controlChar!.write(command, withoutResponse: false);
-    } catch (_) {
-      // Best effort
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        await _controlChar!.write(command, withoutResponse: false);
+        return;
+      } catch (_) {
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        }
+      }
     }
   }
 

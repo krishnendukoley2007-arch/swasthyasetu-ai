@@ -14,6 +14,7 @@ import 'package:swasthyasetu_ai/domain/models/device.dart';
 import 'package:swasthyasetu_ai/domain/models/health_sample.dart';
 import 'package:swasthyasetu_ai/domain/models/patient.dart';
 import 'package:swasthyasetu_ai/domain/models/user_account.dart';
+import 'package:swasthyasetu_ai/domain/rules/clinical_signal_analysis.dart';
 import 'package:swasthyasetu_ai/domain/rules/health_report.dart';
 import 'package:swasthyasetu_ai/domain/rules/risk_engine.dart';
 import 'package:swasthyasetu_ai/domain/rules/trend_engine.dart';
@@ -43,7 +44,7 @@ const _kOvernightGuardianTitle = 'Overnight Guardian';
 const _kOvernightGuardianSubtitle = 'Sleep HR dipping & apnea screening';
 const _kDisasterMeshBadge = 'Disaster BLE Mesh: Offline Relay Ready';
 const _kContinuousClimateTitle = 'Continuous & Climate Guardians';
-const _kPsiSafeBadge = 'PSI 3.2 · Normal';
+const _kHeatMonitorBadge = 'Heat Monitor';
 const _kAqiLiveBadge = 'NAQI Sentinel';
 const _kDualGraphsBadge = 'Dual Graphs Live';
 const _kLiveSentinelBadge = 'AI Sentinel Active';
@@ -129,7 +130,7 @@ class PatientHomeScreen extends ConsumerWidget {
                 const AppSpacing.vlg(),
 
                 // 3. The Continuous Climate Guardians
-                _buildGuardianModes(context),
+                _buildGuardianModes(context, ref, latestScreening),
                 const AppSpacing.vlg(),
 
                 // 4. Disaster Psychological Shield Active
@@ -884,8 +885,11 @@ class PatientHomeScreen extends ConsumerWidget {
         pttMs: screening.pttMs,
         estimatedSystolic: screening.estimatedSystolic,
         estimatedDiastolic: screening.estimatedDiastolic,
+        estimatedGlucose: screening.estimatedGlucose,
         bpConfidence: screening.bpConfidence,
+        glucoseConfidence: screening.glucoseConfidence,
         batteryPercent: 100,
+        isDemo: screening.isDemo,
       ),
     );
     draft.setSymptoms(
@@ -1105,8 +1109,34 @@ class PatientHomeScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildGuardianModes(BuildContext context) {
+  Widget _buildGuardianModes(
+    BuildContext context,
+    WidgetRef ref,
+    Screening? latestScreening,
+  ) {
     final theme = Theme.of(context);
+    final ambientTempC = ref
+        .watch(environmentProvider)
+        .valueOrNull
+        ?.reading
+        ?.temperatureC;
+    String heatBadge = _kHeatMonitorBadge;
+    if (latestScreening != null &&
+        latestScreening.heartRate > 0 &&
+        latestScreening.temperature > 30) {
+      final strain = ClinicalSignalAnalysis.calculatePhysiologicalStrain(
+        currentHr: latestScreening.heartRate,
+        restingBaselineHr: 72,
+        coreTempC: latestScreening.temperature,
+        ambientTempC: ambientTempC,
+      );
+      final band = strain.psiScore < 3.0
+          ? 'Normal'
+          : strain.psiScore < 6.0
+          ? 'Warm'
+          : 'High';
+      heatBadge = 'PSI ${strain.psiScore.toStringAsFixed(1)} · $band';
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1170,7 +1200,7 @@ class PatientHomeScreen extends ConsumerWidget {
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
-                              _kPsiSafeBadge,
+                              heatBadge,
                               style: theme.textTheme.labelSmall?.copyWith(
                                 fontWeight: FontWeight.w800,
                                 color: Colors.deepOrange,

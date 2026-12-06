@@ -78,7 +78,7 @@ class SeedService {
   static const int demoDataVersion = 1;
 
   /// Must match `version` in `assets/guidelines/corpus.json`.
-  static const int corpusVersion = 1;
+  static const int corpusVersion = 2;
 
   static const String corpusAsset = 'assets/guidelines/corpus.json';
 

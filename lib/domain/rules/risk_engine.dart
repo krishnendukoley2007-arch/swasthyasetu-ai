@@ -26,6 +26,7 @@ library;
 import 'package:swasthyasetu_ai/domain/models/health_sample.dart';
 import 'package:swasthyasetu_ai/domain/models/patient.dart';
 import 'package:swasthyasetu_ai/domain/models/triage_result.dart';
+import 'package:swasthyasetu_ai/domain/rules/ecg_classifier.dart';
 import 'package:swasthyasetu_ai/domain/rules/vulnerability.dart';
 
 enum RiskBand {
@@ -244,6 +245,8 @@ class RiskEngine {
     required List<String> symptoms,
     int age = 30,
     Set<Vulnerability> flags = const {},
+    List<int> rrIntervals = const [],
+    bool rhythmIrregular = false,
   }) {
     final thresholds = VitalThresholds.forPatient(age: age, flags: flags);
     final effectiveFlags = _effectiveFlags(age: age, flags: flags);
@@ -253,7 +256,12 @@ class RiskEngine {
     _evaluateHeartRate(sample, thresholds, fired);
     _evaluateTemperature(sample, thresholds, fired);
     _evaluateSepsisScreen(sample, thresholds, fired);
-    _evaluateEcg(sample, fired);
+    _evaluateEcg(
+      sample,
+      fired,
+      rrIntervals: rrIntervals,
+      rhythmIrregular: rhythmIrregular,
+    );
     _evaluateBloodPressure(sample, fired);
     _evaluateGlucose(sample, fired);
     _evaluateSymptoms(symptoms, fired);
@@ -284,11 +292,15 @@ class RiskEngine {
     required HealthSample sample,
     required List<String> symptoms,
     required Patient patient,
+    List<int> rrIntervals = const [],
+    bool rhythmIrregular = false,
   }) => assess(
     sample: sample,
     symptoms: symptoms,
     age: patient.age,
     flags: Vulnerability.parse(patient.vulnerabilityFlags),
+    rrIntervals: rrIntervals,
+    rhythmIrregular: rhythmIrregular,
   );
 
   /// Legacy shape, kept so older call sites compile. Prefer [assess].
@@ -297,21 +309,29 @@ class RiskEngine {
     required List<String> symptoms,
     List<String> vulnerabilityFlags = const [],
     int age = 30,
+    List<int> rrIntervals = const [],
+    bool rhythmIrregular = false,
   }) => assess(
     sample: sample,
     symptoms: symptoms,
     age: age,
     flags: Vulnerability.parse(vulnerabilityFlags),
+    rrIntervals: rrIntervals,
+    rhythmIrregular: rhythmIrregular,
   ).toResult();
 
   static TriageResult evaluateWithPatient({
     required HealthSample sample,
     required List<String> symptoms,
     required Patient patient,
+    List<int> rrIntervals = const [],
+    bool rhythmIrregular = false,
   }) => assessForPatient(
     sample: sample,
     symptoms: symptoms,
     patient: patient,
+    rrIntervals: rrIntervals,
+    rhythmIrregular: rhythmIrregular,
   ).toResult();
 
   static Set<Vulnerability> _effectiveFlags({
@@ -508,7 +528,12 @@ class RiskEngine {
     }
   }
 
-  static void _evaluateEcg(HealthSample s, List<FiredRule> out) {
+  static void _evaluateEcg(
+    HealthSample s,
+    List<FiredRule> out, {
+    List<int> rrIntervals = const [],
+    bool rhythmIrregular = false,
+  }) {
     if (s.ecgSignalQuality <= 0) return;
 
     // Poor contact is a measurement problem. It gets recorded so the reading is
@@ -530,9 +555,16 @@ class RiskEngine {
       return;
     }
 
-    // Only trust an irregularity call when the signal was good enough to make
-    // it. rrIntervalMs of 0 means no R-peak pair was measured.
-    if (s.rrIntervalMs > 0 && !s.rPeakDetected) {
+    // Only flag irregular rhythm when deterministic RR-interval variability or
+    // upstream waveform classification establishes inconsistency — never solely
+    // because a telemetry tick arrived between R-peaks (rPeakDetected == false).
+    final rhythmLabel = EcgClassifier.classify(
+      heartRate: s.heartRateBpm,
+      quality: s.ecgSignalQuality,
+      rrIntervalMs: s.rrIntervalMs,
+      rrIntervals: rrIntervals,
+    );
+    if (rhythmIrregular || rhythmLabel == 'IRREGULAR') {
       out.add(
         const FiredRule(
           id: RuleId.ecgIrregular,

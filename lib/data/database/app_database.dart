@@ -19,6 +19,9 @@ class Patients extends Table {
   TextColumn get name => text()();
   IntColumn get age => integer()();
   TextColumn get sex => text()();
+  RealColumn get heightCm => real().nullable()();
+  RealColumn get weightKg => real().nullable()();
+  TextColumn get problems => text().nullable()();
   TextColumn get location => text().nullable()();
   TextColumn get phone => text().nullable()();
   TextColumn get notes => text().nullable()();
@@ -324,7 +327,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -340,13 +343,22 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(screenings, screenings.glucoseConfidence);
       }
       // v4 adds phoneNumber to AuthAccounts for Phone OTP sign-in.
-      if (from < 4) {
+      // v1's createAll-equivalent `from < 2` block above already creates AuthAccounts
+      // using the latest schema (including phoneNumber), so only v2/v3 need ALTER TABLE.
+      if (from >= 2 && from < 4) {
         await m.addColumn(authAccounts, authAccounts.phoneNumber);
       }
       // v5 adds aiAnomalyFlag and aiAnomalyScore to Screenings (Mandate 2.5).
       if (from < 5) {
         await m.addColumn(screenings, screenings.aiAnomalyFlag);
         await m.addColumn(screenings, screenings.aiAnomalyScore);
+      }
+      // v6 adds heightCm, weightKg, and problems to Patients so all
+      // screening records carry body metrics and reported complaints.
+      if (from < 6) {
+        await m.addColumn(patients, patients.heightCm);
+        await m.addColumn(patients, patients.weightKg);
+        await m.addColumn(patients, patients.problems);
       }
     },
     beforeOpen: (details) async {

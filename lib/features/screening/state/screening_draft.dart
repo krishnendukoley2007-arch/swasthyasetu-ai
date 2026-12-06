@@ -32,6 +32,12 @@ class ScreeningDraft {
   final List<int> ecgSamples;
   final int ecgSampleRate;
 
+  /// Measured beat-to-beat intervals (ms) and rhythm flag from the session so
+  /// [RiskEngine] can detect genuine variability without relying on a single
+  /// instantaneous R-peak tick.
+  final List<int> rrIntervals;
+  final bool rhythmIrregular;
+
   final List<String> symptoms;
   final String? symptomDuration;
   final String? symptomNotes;
@@ -41,6 +47,10 @@ class ScreeningDraft {
   /// Set once the row has been written, so revisiting triage does not create a
   /// second record for the same reading.
   final String? savedScreeningId;
+
+  /// True when sample, ECG, or symptoms/notes changed after the last save so
+  /// TriageResultScreen persists the updated screening and clears stale cache.
+  final bool needsResave;
 
   /// Explicit provenance tracking: true if the screening used a demo device,
   /// a synthetic/generated trace, or a demo health sample.
@@ -54,11 +64,14 @@ class ScreeningDraft {
     this.sample,
     this.ecgSamples = const [],
     this.ecgSampleRate = 250,
+    this.rrIntervals = const [],
+    this.rhythmIrregular = false,
     this.symptoms = const [],
     this.symptomDuration,
     this.symptomNotes,
     this.startedAt,
     this.savedScreeningId,
+    this.needsResave = false,
   });
 
   bool get hasPatient => patient != null;
@@ -72,11 +85,14 @@ class ScreeningDraft {
     HealthSample? sample,
     List<int>? ecgSamples,
     int? ecgSampleRate,
+    List<int>? rrIntervals,
+    bool? rhythmIrregular,
     List<String>? symptoms,
     String? symptomDuration,
     String? symptomNotes,
     DateTime? startedAt,
     String? savedScreeningId,
+    bool? needsResave,
   }) => ScreeningDraft(
     patient: patient ?? this.patient,
     deviceId: deviceId ?? this.deviceId,
@@ -85,11 +101,14 @@ class ScreeningDraft {
     sample: sample ?? this.sample,
     ecgSamples: ecgSamples ?? this.ecgSamples,
     ecgSampleRate: ecgSampleRate ?? this.ecgSampleRate,
+    rrIntervals: rrIntervals ?? this.rrIntervals,
+    rhythmIrregular: rhythmIrregular ?? this.rhythmIrregular,
     symptoms: symptoms ?? this.symptoms,
     symptomDuration: symptomDuration ?? this.symptomDuration,
     symptomNotes: symptomNotes ?? this.symptomNotes,
     startedAt: startedAt ?? this.startedAt,
     savedScreeningId: savedScreeningId ?? this.savedScreeningId,
+    needsResave: needsResave ?? this.needsResave,
   );
 }
 
@@ -113,13 +132,18 @@ class ScreeningDraftController extends StateNotifier<ScreeningDraft> {
     HealthSample sample, {
     List<int>? ecgSamples,
     int? ecgSampleRate,
+    List<int>? rrIntervals,
+    bool? rhythmIrregular,
   }) {
     state = state.copyWith(
       sample: sample,
       isDemoDevice: state.isDemoDevice || sample.isDemo,
       ecgSamples: ecgSamples,
       ecgSampleRate: ecgSampleRate,
+      rrIntervals: rrIntervals,
+      rhythmIrregular: rhythmIrregular,
       startedAt: state.startedAt ?? DateTime.now(),
+      needsResave: state.savedScreeningId != null,
     );
   }
 
@@ -139,19 +163,32 @@ class ScreeningDraftController extends StateNotifier<ScreeningDraft> {
       ecgSampleRate: sampleRate,
       isDemoDevice: state.isDemoDevice || generated,
       startedAt: state.startedAt ?? DateTime.now(),
+      needsResave: state.savedScreeningId != null,
     );
   }
 
   void setSymptoms(List<String> symptoms, {String? duration, String? notes}) {
-    state = state.copyWith(
-      symptoms: symptoms,
-      symptomDuration: duration,
+    state = ScreeningDraft(
+      patient: state.patient,
+      deviceId: state.deviceId,
+      deviceName: state.deviceName,
+      isDemoDevice: state.isDemoDevice,
+      sample: state.sample,
+      ecgSamples: state.ecgSamples,
+      ecgSampleRate: state.ecgSampleRate,
+      rrIntervals: state.rrIntervals,
+      rhythmIrregular: state.rhythmIrregular,
+      symptoms: List<String>.from(symptoms),
+      symptomDuration: duration ?? state.symptomDuration,
       symptomNotes: notes,
+      startedAt: state.startedAt,
+      savedScreeningId: state.savedScreeningId,
+      needsResave: state.savedScreeningId != null,
     );
   }
 
   void markSaved(String screeningId) {
-    state = state.copyWith(savedScreeningId: screeningId);
+    state = state.copyWith(savedScreeningId: screeningId, needsResave: false);
   }
 
   void clear() => state = const ScreeningDraft();
