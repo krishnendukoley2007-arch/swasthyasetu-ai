@@ -9,7 +9,7 @@
 
 [![Version](https://img.shields.io/badge/version-1.5.0%20%28build%207%29-2563eb?style=for-the-badge)](pubspec.yaml)
 [![Platform](https://img.shields.io/badge/Android-8.0%2B%20%7C%20Wear%20OS%20%7C%20Web%20%7C%20ESP32-3ddc84?style=for-the-badge&logo=android&logoColor=white)](pubspec.yaml)
-[![Tests](https://img.shields.io/badge/tests-587%20passing-16a34a?style=for-the-badge)](test/)
+[![Tests](https://img.shields.io/badge/tests-642%20passing-16a34a?style=for-the-badge)](test/)
 [![Linter](https://img.shields.io/badge/flutter%20analyze-0%20issues-brightgreen?style=for-the-badge)](lib/)
 [![Qualcomm 26181](https://img.shields.io/badge/Qualcomm%20Contest-Problem%2026181-orange?style=for-the-badge)](https://github.com/krishnendukoley2007-arch/swasthyasetu-ai)
 [![Live Web Dashboard](https://img.shields.io/badge/live%20workstation-Netlify-00ad9f?style=for-the-badge&logo=netlify&logoColor=white)](https://prismatic-sfogliatella-1e040e.netlify.app/)
@@ -18,8 +18,8 @@
 <br>
 
 <p align="center">
-  <a href="SwasthyaSetu_AI_Final.apk">
-    <img src="https://img.shields.io/badge/📥%20DOWNLOAD%20FINAL%20APK%20(34.7%20MB)-1f883d?style=for-the-badge&logo=android&logoColor=white" alt="Download Final APK">
+  <a href="https://github.com/krishnendukoley2007-arch/swasthyasetu-ai/releases/latest">
+    <img src="https://img.shields.io/badge/📥%20DOWNLOAD%20LATEST%20APK%20(GITHUB%20RELEASES)-1f883d?style=for-the-badge&logo=android&logoColor=white" alt="Download Latest APK">
   </a>
   <a href="https://prismatic-sfogliatella-1e040e.netlify.app/">
     <img src="https://img.shields.io/badge/🌐%20OPEN%20LIVE%20WORKSTATION-00ad9f?style=for-the-badge&logoColor=white" alt="Live Workstation">
@@ -90,7 +90,7 @@
 - [🧠 Grounded Gemini AI & Clinical Engine](#7--grounded-google-gemini-online-ai-personalized--non-alarmist)
 - [📡 Disaster Offline SOS Beaconing (Mesh Planned)](#8--disaster-offline-sos-beaconing-mesh-planned)
 - [🔌 Flash the Firmware](#-flash-the-firmware)
-- [🧪 Quality Invariants & 587 Tests](#-automated-testing--quality-invariants)
+- [🧪 Quality Invariants & 642 Tests](#-automated-testing--quality-invariants)
 
 </td>
 </tr>
@@ -145,11 +145,11 @@ The compiled release packages are ready for instant download and field installat
 
 <div align="center">
 
-| | Package File | File Size | Architecture | Description & Recommendation |
+| | Package File | Build Target | Architecture | Description & Recommendation |
 |:--:|:---|:---:|:---:|:---|
-| ⭐ | **[`SwasthyaSetu_AI_Final.apk`](SwasthyaSetu_AI_Final.apk)** | **34.7 MB** | **Universal (All devices)** | **👉 RECOMMENDED. The official final release build — fully optimized, runs on every Android phone (API 26+ / Android 8.0 to 15+).** |
-| 📦 | [`swasthyasetu-ai-release.apk`](swasthyasetu-ai-release.apk) | 34.2 MB | Universal | Production release mirror with embedded MBTiles vector base maps |
-| 🏷️ | [GitHub Releases](../../releases/latest) | Latest | Releases Page | Direct GitHub releases hub with release notes, checksums, and assets |
+| ⭐ | **[`SwasthyaSetu_AI_Final.apk`](https://github.com/krishnendukoley2007-arch/swasthyasetu-ai/releases/latest)** | **v1.5.0+7** | **`arm64-v8a` (Android 8.0+)** | **👉 RECOMMENDED. Latest automated CI release build — optimized for modern Android phones with bundled fonts & offline MBTiles map pack.** |
+| 📦 | **`app-release.apk`** | **v1.5.0+7** | **`arm64-v8a`** | Standard release APK mirror attached alongside `SwasthyaSetu_AI_Final.apk` and ESP32 `ssai_sense_firmware.bin` |
+| 🏷️ | [GitHub Releases](https://github.com/krishnendukoley2007-arch/swasthyasetu-ai/releases/latest) | Latest | Releases Page | Direct GitHub releases hub with automated APK & firmware build artifacts |
 
 </div>
 
@@ -158,7 +158,7 @@ The compiled release packages are ready for instant download and field installat
 
 <br>
 
-1. **Download:** Tap **[`SwasthyaSetu_AI_Final.apk`](SwasthyaSetu_AI_Final.apk)** or download from the [Releases page](../../releases/latest).
+1. **Download:** Open the **[GitHub Releases page](https://github.com/krishnendukoley2007-arch/swasthyasetu-ai/releases/latest)** and tap **`SwasthyaSetu_AI_Final.apk`**.
 2. **Open file:** Open the downloaded `.apk` from your notification shade or Files app.
 3. **Allow Installation:** If Android displays *"For your security, your phone is not allowed to install unknown apps from this source"*, tap **Settings** ➔ toggle **Allow from this source** ➔ return back and tap **Install**.
 4. **Launch:** Open **SwasthyaSetu AI**. Grant permissions (Bluetooth for hardware vitals, Location for community mapping) — **every single permission is completely optional** with graceful offline degradation.
@@ -572,9 +572,9 @@ flutter --version
 flutter pub get
 ```
 
-### 4. Run Automated Test Suite (587 Tests Passing)
+### 4. Run Automated Test Suite (642 Tests Passing)
 ```powershell
-# Run the entire test suite (587 passing tests)
+# Run the entire test suite (642 passing tests)
 flutter test
 
 # Run the strict layout & font-scaling overflow verification (92 permutations at 2.0x)
@@ -617,7 +617,7 @@ The modular firmware sketch and pure-C++ DSP header live at [`firmware/SSAI_SENS
 1. **Option A — PlatformIO (recommended):**
    ```powershell
    cd firmware/SSAI_SENSE_final
-   pio test -e native   # Run all 12 hardware-free DSP unit tests on laptop
+   pio test -e native   # Run all 22 hardware-free DSP unit tests on laptop
    pio run -e esp32dev  # Build firmware binary
    ```
 2. **Option B — Arduino IDE:** Install **ESP32 by Espressif** (v2.x/v3.x) plus libraries `Adafruit SSD1306`, `Adafruit GFX Library`, `SparkFun MAX3010x`, and `Adafruit MLX90614 Library`, select **DOIT ESP32 DEVKIT V1**, and click **Upload**.
@@ -656,7 +656,7 @@ The modular firmware sketch and pure-C++ DSP header live at [`firmware/SSAI_SENS
 
 Every modification to the codebase must strictly satisfy these quality invariants:
 
-- **587 Automated Tests:** 100% pass rate across unit tests, widget tests, protocol parsers, invariant tests, disaster triggers, clinical calculators, and smartwatch wearable services.
+- **642 Automated Tests:** 100% pass rate across unit tests, widget tests, protocol parsers, invariant tests, virtual hardware twin checks, disaster triggers, clinical calculators, and smartwatch wearable services.
 - **Accessibility & Font Scaling Invariant:** Every screen is tested at **`textScaleFactor: 2.0`** with zero pixel clipping or overflow (`test/overflow_test.dart` — 128 layout combinations).
 - **Binary Frame Integrity:** Validates exact 20-byte BLE telemetry frames (`test/ble_test.dart` + firmware byte-layout checks).
 - **Map Honesty:** When location consent is OFF, the map explicitly declares *"Location is OFF"* rather than rendering an empty misleading map.
@@ -665,7 +665,7 @@ Every modification to the codebase must strictly satisfy these quality invariant
 - **Storage Stays English:** SQLite database keys, exported JSON/CSV, and rule engine tags remain 100% English regardless of UI language (Hindi, Bengali, English).
 
 ```powershell
-# Run full test suite (587 passing)
+# Run full test suite (642 passing)
 flutter test
 
 # Verify 2.0x font scaling layout compliance (92 permutations)
@@ -693,23 +693,24 @@ lib/
 │   └── repositories/     Offline patient and screening repositories
 ├── domain/           🧠 Pure Dart models and deterministic clinical rule engines
 │   ├── models/           Patient, DisasterHazard, EarlyWarningTrajectory, VulnerabilityPersona
-│   └── rules/            Risk engine, DisasterHazardEngine, EarlyWarningTrajectoryEngine
+│   ├── rules/            Risk engine, DisasterHazardEngine, EarlyWarningTrajectoryEngine, OfflineExplainer
+│   └── simulator/        VirtualHardwareBoard (pure-Dart BLE simulator with immutable isDemo provenance)
 ├── features/         🎯 Feature modules:
 │   ├── screening/        Overnight Guardian, Heat Guardian, Air Pollution Guardian, ECG live
 │   ├── wearable/         Circular Wear OS standalone watch interface with wrist triage
-│   ├── devices/          Device scan, BLE connection, diagnostics & Smartwatch Companion Hub
+│   ├── devices/          Device scan, BLE connection, diagnostics, Smartwatch Companion & Virtual Hardware Console
 │   ├── patient_home/     Adaptive Persona HUD, Early Warning Radar, Syndromic Sheet
 │   ├── dashboard/        Clinician home, General AI assistant, community telemetry
 │   ├── emergency/        Disaster Playbook Modal, SOS beacon payload, SOS dispatch
 │   ├── debug/            Edge AI Neural Benchmark screen & ECG morphology visualizer
 │   ├── auth/             Google Sign-In, Phone OTP, patient profile onboarding
 │   └── advisories/       Climate disaster guides, air pollution & heatwave tips
-├── l10n/             🌐 ARB translations (English, Hindi, Bengali)
-firmware/             🔌 SSAI_SENSE_final — ESP32 firmware sketch (ECG, PPG, Temp, OLED, BLE)
+├── l10n/             🌐 ARB translations (English, Hindi, Bengali — 359 keys each)
+firmware/             🔌 SSAI_SENSE_final — ESP32 firmware sketch (ECG, PPG, Temp, IMU, BME280, OLED, Buzzer, BLE)
 hardware/             🎨 3D enclosure renders, circuit schematic, HARDWARE.md manual
 tools/                💻 ecg_dashboard.html (Web-BLE workstation) & oled_simulator.html (128x64 OLED/buzzer simulator)
-website/              🌐 PWA web dashboard deployed at https://prismatic-sfogliatella-1e040e.netlify.app/
-test/                 🧪 587 unit, widget, overflow, protocol, and wearable companion tests
+website/              🌐 PWA portal (index.html) & Clinical Web Workstation + 3D Hardware Twin (app.html) deployed at https://prismatic-sfogliatella-1e040e.netlify.app/
+test/                 🧪 642 unit, widget, overflow, protocol, virtual hardware, and wearable companion tests
 ```
 
 ---
@@ -727,6 +728,6 @@ test/                 🧪 587 unit, widget, overflow, protocol, and wearable co
 **SwasthyaSetu AI — Engineered for Resilient Community Health**  
 Built for Qualcomm Problem Statement #26181
 
-[Live Web Workstation](https://prismatic-sfogliatella-1e040e.netlify.app/) • [Download Final APK](SwasthyaSetu_AI_Final.apk) • [Hardware Guide](hardware/HARDWARE.md) • [Report Issue](../../issues)
+[Live Web Workstation](https://prismatic-sfogliatella-1e040e.netlify.app/) • [Download Latest APK](https://github.com/krishnendukoley2007-arch/swasthyasetu-ai/releases/latest) • [Hardware Guide](hardware/HARDWARE.md) • [Report Issue](../../issues)
 
 </div>

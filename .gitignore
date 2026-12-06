@@ -137,3 +137,7 @@ information/
 
 # Separate Projects (Independent repository)
 fitness/
+
+# Downloaded PhysioNet MIT-BIH local training cache
+tools/mitdb_cache/
+

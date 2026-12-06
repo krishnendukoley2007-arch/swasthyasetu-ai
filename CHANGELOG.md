@@ -3,6 +3,24 @@
 All notable changes to SwasthyaSetu AI are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.5.0] — 2026-12-06
+
+### Added
+- **ESP32 Hardware Rev-B & Sensor Fusion (`SSAI_SENSE_final`, `v3.0.0`)** — 3 push buttons (`BTN1=GPIO12`, `BTN2=GPIO13`, `BTN3=GPIO14`), piezo buzzer (`GPIO25`), 180° rotated 128×64 OLED UI (`OLED_ROTATION 2`), ~4.2 s C-major `M_STARTUP_SONG` synced with `DEMO_BOOT` animation, MPU6050 fall detection, BME280 barometric compensation, ECG/PPG Signal Quality Index (`SQI`), dual HR concordance, `[env:esp32dev_sim]` simulation target, and 22 native unit tests in `firmware/SSAI_SENSE_final/test/test_dsp.cpp`.
+- **Interactive Virtual Hardware Twin** — `VirtualHardwareBoard` (`lib/domain/simulator/virtual_hardware_board.dart`) and `VirtualHardwareScreen` (`lib/features/devices/screens/virtual_hardware_screen.dart`) generating `isDemo: true` binary BLE frames directly in the app.
+- **Clinical Web Workstation & 3D Hardware Studio** — Added `website/app.html` with Web Bluetooth telemetry client (`ble-client.js`), clinical engine (`clinical-engine.js`), interactive 3D hardware twin (`hardware3d.js`), and mirrored OLED twin (`oled-twin.js`), plus upgraded `tools/ecg_dashboard.html` and `tools/oled_simulator.html`.
+- **On-Device AI, Fall Coordination & Multilingual Coverage** — Updated 1D-CNN ECG autoencoder weights (`assets/models/ecg_autoencoder_weights.json`, `tools/train_ecg_autoencoder.py`), patient profile context grounding, `FallAlarmCoordinator`, offline explainer & PDF clinical report enhancements, and full 359/359 ARB key parity across English, Hindi, and Bengali.
+
+### Fixed
+- Guarded byte-15 BLE telemetry overload in `ble_protocol.dart` so unmeasured BP stays `EXPERIMENTAL` instead of reading `sysState` as BP confidence, plus ECG sequence/race fixes and status channel wiring.
+- Removed Flutter UI imports from `lib/domain/` so all domain rules remain pure Dart, and eliminated synthetic data fallback when live Edge AI stream capture has fewer than 128 samples.
+- Synced glucose screening rules into `website/risk-engine.js` and updated `build` / CI / release workflows (`release.yml` APK & firmware builds, `ci.yml` ARB/JS/PlatformIO checks).
+
+### Verified
+- `flutter analyze`: 0 issues; `flutter test`: 642/642 passing.
+- `pio test -d firmware/SSAI_SENSE_final -e native`: 22/22 passing; `pio run -d firmware/SSAI_SENSE_final -e esp32dev`: compiled (`RAM: 12.9%`, `Flash: 93.7%`).
+- Human clinical reference validation (`validation/VALIDATION.md`) remains pre-registered / pending.
+
 ## [1.4.1] — 2026-08-31
 
 ### Fixed

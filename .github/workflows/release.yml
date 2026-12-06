@@ -40,8 +40,10 @@ jobs:
       - name: Run tests
         run: flutter test
 
-      - name: Build APKs (split per ABI)
-        run: flutter build apk --release --split-per-abi
+      - name: Build APK (release)
+        run: |
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/SwasthyaSetu_AI_Final.apk
 
       - name: Upload APKs as artifacts
         uses: actions/upload-artifact@v4
@@ -67,13 +69,16 @@ jobs:
         run: pip install --upgrade platformio
 
       - name: Build ESP32 firmware
-        run: pio run -d firmware/SSAI_SENSE_final -e esp32dev
+        run: |
+          pio run -d firmware/SSAI_SENSE_final -e esp32dev
+          mkdir -p dist-fw
+          cp firmware/SSAI_SENSE_final/.pio/build/esp32dev/firmware.bin dist-fw/ssai_sense_firmware.bin
 
       - name: Upload firmware binary
         uses: actions/upload-artifact@v4
         with:
           name: firmware
-          path: firmware/SSAI_SENSE_final/.pio/build/*/firmware.bin
+          path: dist-fw/*.bin
           retention-days: 90
 
   attach-to-release:
@@ -99,9 +104,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
           files: |
             ./apks/*.apk
-            ./fw/**/firmware.bin
+            ./fw/*.bin
           draft: false
           prerelease: false
         env:

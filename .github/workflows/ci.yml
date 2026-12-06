@@ -83,7 +83,7 @@ jobs:
 
       - name: Check Web Workstation & OLED Simulator JS syntax
         run: |
-          node -e "const fs=require('fs'); global.window={}; require('./website/risk-engine.js'); for (const p of ['tools/oled_simulator.html','tools/ecg_dashboard.html']) { const h=fs.readFileSync(p,'utf8'); const m=h.match(/<script>([\s\S]*?)<\/script>/g); new Function(m[m.length-1].replace(/^<script>|<\/script>$/g,'')); } console.log('JS OK');"
+          node -e "const fs=require('fs'),path=require('path'); for (const f of fs.readdirSync('website').filter(x=>x.endsWith('.js'))) { new Function(fs.readFileSync(path.join('website',f),'utf8')); } for (const p of ['tools/oled_simulator.html','tools/ecg_dashboard.html']) { const h=fs.readFileSync(p,'utf8'); const m=[...h.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].filter(x=>x[1].trim()); for (const s of m) new Function(s[1]); } console.log('JS OK');"
 
       - name: Run native ESP32 DSP unit tests
         run: |
