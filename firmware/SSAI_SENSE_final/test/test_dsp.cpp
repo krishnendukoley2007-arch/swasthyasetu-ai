@@ -338,6 +338,104 @@ void test_ble_frame_packers() {
     TEST_ASSERT_EQUAL_UINT8(73, st[14]);
 }
 
+void test_bench_sim_ecg_ppg_flow_through_real_dsp() {
+    resetEcgDsp();
+    ecg_hr = 0;
+    current_hr = 0;
+    // Feed 6 seconds @ 250 Hz of simulated 75 BPM ECG through real DSP chain
+    for (uint32_t tMs = 0; tMs <= 6000; tMs += 4) {
+        int16_t adc = simGenerateEcgAdcSample(tMs, 75, SIM_ECG_NSR, false);
+        double clean = ecgConditioningApply((double)adc);
+        if (tMs == 0) {
+            b_n = clean;
+            f_fast = clean;
+            f_slow = clean;
+        }
+        double filtered = processECG_BaselineRemoval(clean);
+        detectRPeak(filtered, tMs + 100);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(ecg_hr >= 71 && ecg_hr <= 79, "Simulated 75 BPM ECG should recover ~75 BPM via real DSP");
+
+    // Feed 100 PPG samples @ 25 sps (4s) at SpO2=98%
+    uint32_t redBuf[100], irBuf[100];
+    for (int i = 0; i < 100; i++) {
+        simGeneratePpgSample((uint32_t)i * 40U, 75, 98, false, true, &redBuf[i], &irBuf[i]);
+    }
+    int32_t spo2 = 0, hr = 0;
+    int8_t spo2Valid = 0, hrValid = 0;
+    swasthya_calculate_spo2_and_hr(irBuf, 100, redBuf, &spo2, &spo2Valid, &hr, &hrValid);
+    TEST_ASSERT_EQUAL_INT8(1, spo2Valid);
+    TEST_ASSERT_TRUE(spo2 >= 95 && spo2 <= 100);
+    TEST_ASSERT_EQUAL_INT8(1, hrValid);
+    TEST_ASSERT_TRUE(hr >= 68 && hr <= 82);
+}
+
+void test_ppg_agc_dark_vs_saturated_finger() {
+    TEST_ASSERT_GREATER_THAN_UINT8(0x3C, computePpgAgcLedLevel(32000.0f, 28000.0f, 0x3C));
+    TEST_ASSERT_LESS_THAN_UINT8(0x3C, computePpgAgcLedLevel(215000.0f, 190000.0f, 0x3C));
+    TEST_ASSERT_EQUAL_UINT8(0x3C, computePpgAgcLedLevel(110000.0f, 95000.0f, 0x3C));
+}
+
+void test_ecg_kurtosis_sqi_clean_qrs_vs_gaussian_noise() {
+    int16_t clean[128];
+    int16_t flatNoise[128];
+    for (int i = 0; i < 128; i++) {
+        clean[i] = simGenerateEcgAdcSample((uint32_t)i * 4U, 75, SIM_ECG_NSR, false) - 1500;
+        flatNoise[i] = (int16_t)((i % 2 == 0) ? 180 : -180); // uniform squareshake (kurtosis ~ 1.0)
+    }
+    uint8_t sqiGood = computeEcgKurtosisSqi(clean, 128, 12.0, 900.0, 800, false);
+    uint8_t sqiShake = computeEcgKurtosisSqi(flatNoise, 128, 12.0, 900.0, 800, false);
+    TEST_ASSERT_TRUE(sqiGood >= 80);
+    TEST_ASSERT_TRUE(sqiShake < 65);
+}
+
+void test_ptt_microsecond_sync_bounds() {
+    TEST_ASSERT_EQUAL_UINT16(215, computePttMs(1000000ULL, 1215000ULL));
+    TEST_ASSERT_EQUAL_UINT16(0, computePttMs(1000000ULL, 1020000ULL)); // < 80ms physically impossible
+    TEST_ASSERT_EQUAL_UINT16(0, computePttMs(1000000ULL, 1800000ULL)); // > 450ms stale
+    TEST_ASSERT_EQUAL_UINT16(0, computePttMs(0ULL, 1215000ULL));
+}
+
+void test_rpeak_detects_180bpm_tachycardia() {
+    resetEcgDsp();
+    // 8 beats spaced 332 ms apart (~181 BPM) must NOT be clipped by 360 ms cap
+    for (int k = 1; k <= 8; k++) {
+        unsigned long tPeak = 200 + (unsigned long)k * 332;
+        feedRWave(tPeak - 140, tPeak, 3200.0, tPeak + 40);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(current_hr >= 165 && current_hr <= 195,
+                             "181 BPM tachycardia should register above old 166 BPM ceiling");
+    TEST_ASSERT_EQUAL_UINT16(332, last_rr_ms);
+}
+
+void test_spo2_high_pulse_rate_166bpm() {
+    uint32_t ir[100];
+    uint32_t red[100];
+    for (int i = 0; i < 100; i++) {
+        ir[i] = 100000;
+        red[i] = 100000;
+    }
+    // 25 Hz sampling: 9 samples between systolic peaks = 360 ms = 166.7 BPM
+    for (int i = 0; i < 100; i++) {
+        double ir_ac = 0.0;
+        double red_ac = 0.0;
+        for (double c = 8.0; c < 92.0; c += 9.0) {
+            double d = (double)i - c;
+            double g = exp(-(d * d) / (2.0 * 1.4 * 1.4));
+            ir_ac += 2000.0 * g;
+            red_ac += 1000.0 * g;
+        }
+        ir[i] = (uint32_t)(100000.0 - ir_ac);
+        red[i] = (uint32_t)(100000.0 - red_ac);
+    }
+    int32_t spo2 = 0, hr = 0;
+    int8_t spo2_valid = 0, hr_valid = 0;
+    swasthya_calculate_spo2_and_hr(ir, 100, red, &spo2, &spo2_valid, &hr, &hr_valid);
+    TEST_ASSERT_EQUAL_INT8(1, hr_valid);
+    TEST_ASSERT_TRUE_MESSAGE(hr >= 158 && hr <= 176,
+                             "166 BPM PPG pulse rate must register above old 136 BPM ceiling");
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_rpeak_detects_60bpm_train);
@@ -356,5 +454,11 @@ int main() {
     RUN_TEST(test_bme280_bosch_compensation_reference_vector);
     RUN_TEST(test_baro_history_honesty_and_delta);
     RUN_TEST(test_ble_frame_packers);
+    RUN_TEST(test_bench_sim_ecg_ppg_flow_through_real_dsp);
+    RUN_TEST(test_ppg_agc_dark_vs_saturated_finger);
+    RUN_TEST(test_ecg_kurtosis_sqi_clean_qrs_vs_gaussian_noise);
+    RUN_TEST(test_ptt_microsecond_sync_bounds);
+    RUN_TEST(test_rpeak_detects_180bpm_tachycardia);
+    RUN_TEST(test_spo2_high_pulse_rate_166bpm);
     return UNITY_END();
 }

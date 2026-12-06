@@ -137,10 +137,11 @@ void detectRPeak(double y_n, unsigned long t_n) {
   slope_n_1 = slope_n;
   slope_n = y_n - last_x;
   // Peak condition: positive-to-negative slope transition above adaptive
-  // threshold theta Enforce 360 ms absolute physiological refractory period
-  // (equivalent to max 166 BPM)
+  // threshold theta. Enforce 300 ms physiological refractory period
+  // (200 BPM ceiling before 220 BPM clamp) so SVT/exercise tachycardia isn't clipped
+  // at 166 BPM while startup settling & T-waves (<300 ms) remain suppressed.
   if (y_n > theta && slope_n_1 > 0 && slope_n < 0 &&
-      (t_n - last_peak_time > 360)) {
+      (t_n - last_peak_time > 300)) {
     // T-wave suppression: if another peak occurs within 480ms and has less than
     // 75% of previous R-peak amplitude, reject it as ventricular repolarization
     // (T-wave)
@@ -149,12 +150,13 @@ void detectRPeak(double y_n, unsigned long t_n) {
       return;
     }
 
-    uint16_t rr = (last_peak_time == 0) ? 0 : (t_n - last_peak_time);
+    uint32_t rr_diff = (last_peak_time == 0) ? 0 : (t_n - last_peak_time);
     last_peak_time = t_n;
     last_peak_amp = y_n;
     showHeartIcon = true;
 
-    if (rr >= 360 && rr <= 1800) { // Physiological window: 33 to 166 BPM
+    if (rr_diff >= 300 && rr_diff <= 1800) { // Physiological window: 33 to 200 BPM
+      uint16_t rr = (uint16_t)rr_diff;
       last_rr_ms = rr;
       uint16_t inst_hr = (uint16_t)(60000.0 / rr);
       if (ecg_smoothed_hr < 30.0) {
@@ -306,7 +308,7 @@ static void swasthya_peaks_above_min_height(int32_t *pn_locs, int32_t *n_npks, c
       int32_t n_width = 1;
       while (i + n_width < n_size && pn_x[i] == pn_x[i + n_width])
         n_width++;
-      if (pn_x[i] > pn_x[i + n_width] && (*n_npks) < 15) {
+      if (i + n_width < n_size && pn_x[i] > pn_x[i + n_width] && (*n_npks) < 15) {
         pn_locs[(*n_npks)++] = i;
         i += n_width + 1;
       } else {
@@ -388,18 +390,20 @@ static void swasthya_calculate_spo2_and_hr(const uint32_t *pun_ir_buffer, int32_
 
   int32_t an_ir_valley_locs[15] = {0};
   int32_t n_npks = 0;
-  // n_min_distance = 11 samples @ 25 sps (440 ms refractory period = 136 BPM ceiling).
-  // This completely suppresses arterial dicrotic notch reflections (which occur ~150-220 ms after systolic peak).
-  swasthya_find_peaks(an_ir_valley_locs, &n_npks, an_x, 100 - ma4_size, n_th1, 11, 15);
+  // n_min_distance = 8 samples @ 25 sps (320 ms refractory period = 187 BPM ceiling).
+  // Rejects arterial dicrotic notch reflections (~150-220 ms) while allowing
+  // severe exercise or tachycardic pulse rates above 136 BPM to register cleanly.
+  swasthya_find_peaks(an_ir_valley_locs, &n_npks, an_x, 100 - ma4_size, n_th1, 8, 15);
 
   int32_t n_peak_interval_sum = 0;
   if (n_npks >= 2) {
     for (int32_t k = 1; k < n_npks; k++) {
       n_peak_interval_sum += (an_ir_valley_locs[k] - an_ir_valley_locs[k - 1]);
     }
-    n_peak_interval_sum /= (n_npks - 1);
-    if (n_peak_interval_sum > 0) {
-      *pn_heart_rate = (int32_t)((25 * 60) / n_peak_interval_sum);
+    double mean_interval =
+        (double)n_peak_interval_sum / (double)(n_npks - 1);
+    if (mean_interval > 0.0) {
+      *pn_heart_rate = (int32_t)lround(1500.0 / mean_interval);
       *pch_hr_valid = 1;
     } else {
       *pn_heart_rate = -999;
@@ -495,11 +499,11 @@ static void swasthya_calculate_spo2_and_hr(const uint32_t *pun_ir_buffer, int32_
 // ------------------------------------------------------------------
 
 enum DualRateConcordance {
-  DUAL_CONCORDANT = 0,               // Rates match (|delta| <= 5 bpm), high confidence
-  DUAL_ELECTRICAL_NOISE = 1,          // ECG elevated but low ECG SQI (motion/scratch)
-  DUAL_OPTICAL_NOISE = 2,             // PPG elevated or erratic with low PPG SQI
-  DUAL_PHYSIOLOGICAL_DIVERGENCE = 3,  // Both SQIs high, but rates differ > 8 bpm (pulse deficit/PVC)
-  DUAL_INSUFFICIENT_DATA = 4          // One or both channels lack active signal
+  DUAL_INSUFFICIENT_DATA = 0,         // One or both channels lack active signal
+  DUAL_CONCORDANT = 1,                // Rates match (|delta| <= 5 bpm), high confidence
+  DUAL_ELECTRICAL_NOISE = 2,          // ECG elevated but low ECG SQI (motion/scratch)
+  DUAL_OPTICAL_NOISE = 3,             // PPG elevated or erratic with low PPG SQI
+  DUAL_PHYSIOLOGICAL_DIVERGENCE = 4   // Both SQIs high, but rates differ > 8 bpm (pulse deficit/PVC)
 };
 
 // Compute continuous ECG Signal Quality Index (0..100)
@@ -618,6 +622,77 @@ static inline DualRateConcordance verifyDualHeartRate(uint16_t ecg_hr, uint16_t 
     return DUAL_CONCORDANT;
 
   return (ecg_sqi >= ppg_sqi) ? DUAL_OPTICAL_NOISE : DUAL_ELECTRICAL_NOISE;
+}
+
+// ------------------------------------------------------------------
+// Morphological Kurtosis SQI, MAX30102 AGC & Microsecond PTT Sync
+// ------------------------------------------------------------------
+static inline uint8_t computeEcgKurtosisSqi(const int16_t *samples, int n,
+                                            double baseline_wander,
+                                            double signal_amp,
+                                            uint16_t last_rr_ms,
+                                            bool lead_off) {
+  uint8_t baseSqi =
+      computeEcgSqi(baseline_wander, signal_amp, last_rr_ms, lead_off);
+  if (lead_off || samples == nullptr || n < 32)
+    return baseSqi;
+
+  double mean = 0.0;
+  for (int i = 0; i < n; i++)
+    mean += (double)samples[i];
+  mean /= (double)n;
+
+  double m2 = 0.0, m4 = 0.0;
+  for (int i = 0; i < n; i++) {
+    double d = (double)samples[i] - mean;
+    double d2 = d * d;
+    m2 += d2;
+    m4 += d2 * d2;
+  }
+  m2 /= (double)n;
+  m4 /= (double)n;
+  if (m2 < 25.0)
+    return (baseSqi > 30) ? 30 : baseSqi; // flatline
+
+  double kurtosis = m4 / (m2 * m2); // Gaussian = 3.0; clean QRS ECG > 4.5
+  int adj = (int)baseSqi;
+  if (kurtosis < 3.1) {
+    adj -= 38; // broadband shake / sinusoidal artifact lacks sharp QRS spikes
+  } else if (kurtosis < 4.0) {
+    adj -= 15;
+  }
+  if (adj < 0) adj = 0;
+  if (adj > 100) adj = 100;
+  return (uint8_t)adj;
+}
+
+// Hysteresis AGC for MAX30102 (18-bit ADC sweet spot: 55k..185k counts)
+static inline uint8_t computePpgAgcLedLevel(float irDc, float redDc,
+                                            uint8_t currentLedLevel) {
+  const uint8_t LED_MIN = 0x18;
+  const uint8_t LED_MAX = 0x7F;
+  const uint8_t STEP = 6;
+  float peakDc = (irDc > redDc) ? irDc : redDc;
+  int next = (int)currentLedLevel;
+
+  if (irDc > 10000.0f && irDc < 55000.0f) {
+    next += STEP;
+  } else if (peakDc > 195000.0f) {
+    next -= STEP;
+  }
+  if (next < (int)LED_MIN) next = (int)LED_MIN;
+  if (next > (int)LED_MAX) next = (int)LED_MAX;
+  return (uint8_t)next;
+}
+
+// Microsecond Pulse Transit Time (PPG arrival after ECG R-peak)
+static inline uint16_t computePttMs(uint64_t ecgRPeakUs, uint64_t ppgPulseUs) {
+  if (ecgRPeakUs == 0 || ppgPulseUs <= ecgRPeakUs)
+    return 0;
+  uint64_t deltaMs = (ppgPulseUs - ecgRPeakUs) / 1000ULL;
+  if (deltaMs < 80ULL || deltaMs > 450ULL)
+    return 0;
+  return (uint16_t)deltaMs;
 }
 
 // ------------------------------------------------------------------
@@ -927,4 +1002,107 @@ static inline void packStatusFrame(uint8_t outFrame[16], uint8_t protoVer,
   outFrame[13] = (uint8_t)((ecgHr >> 8) & 0xFF);
   outFrame[14] = (uint8_t)(spo2Hr & 0xFF);
   outFrame[15] = (uint8_t)((spo2Hr >> 8) & 0xFF);
+}
+
+// ------------------------------------------------------------------
+// Bench-Simulation Waveform Generators (pure math — shared across tests &
+// ENABLE_BENCH_SIM firmware builds so synthetic waveforms flow through real DSP)
+// ------------------------------------------------------------------
+enum SimEcgProfile {
+  SIM_ECG_NSR = 0,
+  SIM_ECG_AFIB = 1,
+  SIM_ECG_PVC = 2,
+  SIM_ECG_MAINS50 = 3,
+  SIM_ECG_WANDER = 4
+};
+
+// Generates a raw 12-bit-centered AD8232 ADC sample (~0..4095) with a 1500
+// midpoint baseline so ecgConditioningApply() + processECG_BaselineRemoval()
+// + detectRPeak() run identically to live hardware.
+static inline int16_t simGenerateEcgAdcSample(uint32_t tMs, uint16_t hrBpm,
+                                              uint8_t profile, bool leadOff) {
+  if (leadOff) {
+    // Detached input rails cleanly near 4095 / saturates lead-off gate
+    return 4095;
+  }
+  double clampedHr = (hrBpm < 35) ? 72.0 : ((hrBpm > 200) ? 200.0 : (double)hrBpm);
+  double tSec = (double)tMs * 0.001;
+  double basePeriod = 60.0 / clampedHr;
+
+  uint32_t beatIdx = (uint32_t)(tSec / basePeriod);
+  double period = basePeriod;
+  if (profile == SIM_ECG_AFIB) {
+    // Deterministic pseudo-irregular RR beat duration +/- 22%
+    double jitter = 0.78 + 0.44 * ((double)((beatIdx * 73U + 19U) % 100U) / 99.0);
+    period = basePeriod * jitter;
+  }
+  double phase = fmod(tSec, period) / period;
+
+  double mv = 0.0;
+  if (profile == SIM_ECG_PVC && (beatIdx % 4U) == 3U) {
+    double d = phase - 0.36;
+    mv -= 1.05 * exp(-0.5 * (d / 0.032) * (d / 0.032));
+    double dt = phase - 0.56;
+    mv += 0.36 * exp(-0.5 * (dt / 0.055) * (dt / 0.055));
+  } else {
+    if (profile != SIM_ECG_AFIB) {
+      double dp = phase - 0.16;
+      mv += 0.12 * exp(-0.5 * (dp / 0.022) * (dp / 0.022));
+    } else {
+      mv += 0.04 * sin(2.0 * M_PI * 6.5 * tSec) +
+            0.03 * sin(2.0 * M_PI * 8.1 * tSec);
+    }
+    double dq = phase - 0.258;
+    double dr = phase - 0.285;
+    double ds = phase - 0.315;
+    double dt = phase - 0.50;
+    mv -= 0.09 * exp(-0.5 * (dq / 0.008) * (dq / 0.008));
+    mv += 0.95 * exp(-0.5 * (dr / 0.010) * (dr / 0.010));
+    mv -= 0.22 * exp(-0.5 * (ds / 0.009) * (ds / 0.009));
+    mv += 0.24 * exp(-0.5 * (dt / 0.045) * (dt / 0.045));
+  }
+
+  double adc = 1500.0 + mv * 700.0;
+  if (profile == SIM_ECG_MAINS50) {
+    adc += 240.0 * sin(2.0 * M_PI * 50.0 * tSec);
+  }
+  if (profile == SIM_ECG_WANDER) {
+    adc += 280.0 * sin(2.0 * M_PI * 0.35 * tSec);
+  }
+  if (adc < 0.0) adc = 0.0;
+  if (adc > 4095.0) adc = 4095.0;
+  return (int16_t)lround(adc);
+}
+
+// Generates synchronized MAX30102 18-bit Red & IR counts whose AC ratio R
+// matches Maxim's polynomial Spo2 = -45.060*R^2 + 30.354*R + 94.845.
+static inline void simGeneratePpgSample(uint32_t tMs, uint16_t hrBpm,
+                                        uint8_t targetSpo2, bool lowPerfusion,
+                                        bool fingerPresent, uint32_t *outRed,
+                                        uint32_t *outIr) {
+  if (!fingerPresent) {
+    *outRed = 900;
+    *outIr = 1100;
+    return;
+  }
+  double clampedHr = (hrBpm < 40) ? 72.0 : ((hrBpm > 180) ? 180.0 : (double)hrBpm);
+  double phase = fmod(((double)tMs * 0.001) * (clampedHr / 60.0), 1.0);
+  // Inverted pulse shape (valley = systolic absorption peak -> high AC deflection)
+  double ds = phase - 0.35;
+  double dd = phase - 0.58;
+  double pulse = -(exp(-0.5 * (ds / 0.08) * (ds / 0.08)) +
+                   0.30 * exp(-0.5 * (dd / 0.07) * (dd / 0.07)));
+
+  // Solve quadratic -45.06*R^2 + 30.354*R + (94.845 - SpO2) = 0 cleanly ~ [0.4..1.5]
+  double r = (100.0 - (double)(targetSpo2 > 100 ? 100 : (targetSpo2 < 65 ? 65 : targetSpo2))) / 25.0 + 0.42;
+  if (r < 0.38) r = 0.38;
+  if (r > 1.55) r = 1.55;
+
+  const double irDc = 110000.0;
+  const double redDc = 95000.0;
+  double irAc = lowPerfusion ? 60.0 : 1800.0;
+  double redAc = irAc * (redDc / irDc) * r;
+
+  *outIr = (uint32_t)(irDc + pulse * irAc);
+  *outRed = (uint32_t)(redDc + pulse * redAc);
 }

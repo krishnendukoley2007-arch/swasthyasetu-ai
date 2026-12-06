@@ -54,6 +54,7 @@
 #include <esp_adc_cal.h>
 #include <esp_gap_ble_api.h>
 #include <esp_task_wdt.h>
+#include <esp_timer.h>
 #include <math.h>
 #include <string.h> // memset (native-safe; also in dsp via test)
 
@@ -244,6 +245,10 @@ volatile uint16_t last_rr_ms =
 volatile uint16_t current_spo2 = 0;
 volatile uint8_t current_ecg_sqi = 0;
 volatile uint8_t current_ppg_sqi = 0;
+volatile uint16_t current_ptt_ms = 0;
+volatile uint64_t lastEcgRPeakUs = 0;
+volatile bool resetEcgSqiRequested = false;
+volatile uint8_t maxLedLevel = 0x3C;
 volatile DualRateConcordance current_dual_concordance = DUAL_INSUFFICIENT_DATA;
 float current_temp = 0.0;
 float current_battery_v = 0;
@@ -494,6 +499,56 @@ void resetEcgWaveformPacker(); // defined near core0TaskFunction, used by powerS
 void sndPlay(uint8_t id);
 void sndPlayArg(uint8_t id, uint16_t arg);
 void sndStop();
+
+#ifdef ENABLE_BENCH_SIM
+volatile uint16_t simHrBpm = 74;
+volatile uint8_t simSpo2Pct = 98;
+volatile uint8_t simProfile = SIM_ECG_NSR;
+volatile bool simLeadOff = false;
+volatile bool simFingerPresent = true;
+volatile bool simLowPerfusion = false;
+float simBodyTempC = 36.8f;
+uint8_t simBatteryPct = 88;
+
+static void handleSimSerialCommand() {
+  if (!Serial.available())
+    return;
+  char buf[48];
+  size_t n = Serial.readBytesUntil('\n', buf, sizeof(buf) - 1);
+  buf[n] = '\0';
+  if (strncmp(buf, "SIM ", 4) != 0)
+    return;
+  const char *arg = buf + 4;
+  if (strncmp(arg, "HR=", 3) == 0) {
+    simHrBpm = (uint16_t)constrain(atoi(arg + 3), 40, 190);
+  } else if (strncmp(arg, "SPO2=", 5) == 0) {
+    simSpo2Pct = (uint8_t)constrain(atoi(arg + 5), 70, 100);
+  } else if (strncmp(arg, "TEMP=", 5) == 0) {
+    simBodyTempC = constrain((float)atof(arg + 5), 32.0f, 42.0f);
+  } else if (strncmp(arg, "PROFILE=", 8) == 0) {
+    simProfile = (uint8_t)constrain(atoi(arg + 8), 0, 4);
+  } else if (strncmp(arg, "LEADOFF=", 8) == 0) {
+    simLeadOff = (atoi(arg + 8) != 0);
+  } else if (strncmp(arg, "FINGER=", 7) == 0) {
+    simFingerPresent = (atoi(arg + 7) != 0);
+  } else if (strncmp(arg, "LOWPERF=", 8) == 0) {
+    simLowPerfusion = (atoi(arg + 8) != 0);
+  } else if (strncmp(arg, "BATT=", 5) == 0) {
+    simBatteryPct = (uint8_t)constrain(atoi(arg + 5), 5, 100);
+  } else if (strncmp(arg, "FALL", 4) == 0) {
+    uint32_t now = millis();
+    fallDetector.feedSample(1.2f, now);
+    fallDetector.feedSample(1.2f, now + 110);
+    fallDetector.feedSample(32.0f, now + 220);
+    fallAlarmLatched = true;
+  } else if (strncmp(arg, "STORM=", 6) == 0) {
+    envBaroDeltaHpa = (float)atof(arg + 6);
+  }
+  Serial.printf("[SIM] HR=%u SpO2=%u Temp=%.1f LeadOff=%d Finger=%d Storm=%.2f\n",
+                simHrBpm, simSpo2Pct, simBodyTempC, (int)simLeadOff,
+                (int)simFingerPresent, isnan(envBaroDeltaHpa) ? 0.0f : envBaroDeltaHpa);
+}
+#endif
 
 // ---------------------------------------------------------
 // WIRE REGISTER HELPERS + MPU6050 / BME280 / SAFETY INTERLOCKS (Core 1 only)
@@ -1121,6 +1176,25 @@ class MyControlCallbacks : public BLECharacteristicCallbacks {
   }
 };
 
+// Re-assert full Red+IR active mode on every wake-up so a prior shutdown or
+// I2C read-modify-write glitch never leaves the MAX30102 LEDs disabled on the
+// first click.
+static void wakeMaxSensor() {
+  if (!maxFound || !i2cMaxMutex ||
+      xSemaphoreTake(i2cMaxMutex, pdMS_TO_TICKS(150)) != pdTRUE) {
+    return;
+  }
+  particleSensor.wakeUp();
+  particleSensor.setLEDMode(0x03); // Red + IR active mode (MAX30105_MODE_REDIRONLY)
+  particleSensor.enableFIFORollover();
+  maxLedLevel = 0x3C;
+  particleSensor.setPulseAmplitudeRed(maxLedLevel);
+  particleSensor.setPulseAmplitudeIR(maxLedLevel);
+  delay(5);
+  particleSensor.clearFIFO();
+  xSemaphoreGive(i2cMaxMutex);
+}
+
 // ---------------------------------------------------------
 // MUTUALLY EXCLUSIVE POWER MANAGEMENT
 // ---------------------------------------------------------
@@ -1128,15 +1202,20 @@ void powerSensors(SystemState targetMode) {
   // Pause sampling into queues/filters while resetting DSP state so Core 0
   // and the 250 Hz ISR cannot read half-cleared buffers across a transition.
   sysState = SYS_IDLE;
+  // Yield briefly so an in-flight Core 0 pass exits its sysState branch
+  // before Core 1 zeroes shared DSP buffers and counters.
+  delay(5);
 
   if (targetMode == MEASURE_DUAL) {
+    current_hr = 0;
+    last_rr_ms = 0;
+    current_ecg_sqi = 0;
+    current_ptt_ms = 0;
+    lastEcgRPeakUs = 0;
+    current_dual_concordance = DUAL_INSUFFICIENT_DATA;
+    resetEcgSqiRequested = true;
     digitalWrite(ECG_SDN_PIN, HIGH); // AD8232 ON
-    if (maxFound && i2cMaxMutex &&
-        xSemaphoreTake(i2cMaxMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
-      particleSensor.wakeUp(); // MAX ON — Red and IR LEDs glow continuously!
-      particleSensor.clearFIFO();
-      xSemaphoreGive(i2cMaxMutex);
-    }
+    wakeMaxSensor();
     resetEcgDsp();
     resetPpgDsp();
     leadOffDebounceCount = 0;
@@ -1146,6 +1225,13 @@ void powerSensors(SystemState targetMode) {
     resetEcgHistory();
     resetEcgWaveformPacker();
   } else if (targetMode == MEASURE_ECG) {
+    current_hr = 0;
+    last_rr_ms = 0;
+    current_ecg_sqi = 0;
+    current_ptt_ms = 0;
+    lastEcgRPeakUs = 0;
+    current_dual_concordance = DUAL_INSUFFICIENT_DATA;
+    resetEcgSqiRequested = true;
     digitalWrite(ECG_SDN_PIN, HIGH); // AD8232 ON
     if (maxFound && i2cMaxMutex &&
         xSemaphoreTake(i2cMaxMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
@@ -1165,15 +1251,14 @@ void powerSensors(SystemState targetMode) {
     // session that ended mid-frame can't splice leftovers onto the next one.
     resetEcgWaveformPacker();
   } else if (targetMode == MEASURE_SPO2) {
+    current_ptt_ms = 0;
+    current_dual_concordance = DUAL_INSUFFICIENT_DATA;
     digitalWrite(ECG_SDN_PIN, LOW); // AD8232 OFF
-    if (maxFound && i2cMaxMutex &&
-        xSemaphoreTake(i2cMaxMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
-      particleSensor.wakeUp();  // MAX ON
-      particleSensor.clearFIFO(); // Reset stale data
-      xSemaphoreGive(i2cMaxMutex);
-    }
+    wakeMaxSensor();
     resetPpgDsp();              // Drop stale finger-off window
   } else if (targetMode == MEASURE_TEMP) {
+    current_ptt_ms = 0;
+    current_dual_concordance = DUAL_INSUFFICIENT_DATA;
     digitalWrite(ECG_SDN_PIN, LOW); // AD8232 OFF
     if (maxFound && i2cMaxMutex &&
         xSemaphoreTake(i2cMaxMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
@@ -1285,7 +1370,7 @@ uint8_t ppgSamples = 0; // how many slots hold real data
 // Dual-channel validation rejects false finger-presence triggers caused by ambient
 // infrared lighting (e.g. halogen/incandescent bulbs) by requiring both channels.
 #define FINGER_THRESHOLD_IR 22000
-#define FINGER_THRESHOLD_RED 16000
+#define FINGER_THRESHOLD_RED 10000
 uint8_t fingerOffCounter = 0;
 float smoothed_hr = 0.0f;
 float smoothed_spo2 = 0.0f;
@@ -1301,7 +1386,7 @@ float smoothed_spo2 = 0.0f;
 //    points unlock a "stabilized" flag (OLED + BLE flags bit 0x10).
 // 4) Median-of-last-5 final result instead of whatever the EMA is at
 //    t=30s — outlier windows (motion spikes) can't sway the stored result.
-#define PPG_WARMUP_READS 3 // ~3 s of buffer-fresh windows after fill
+#define PPG_WARMUP_READS 1 // ~1 s of buffer-fresh windows after fill
 #define PPG_HISTORY_LEN 5
 #define PI_MIN_PERCENT 0.10f // AC/DC < 0.1% = useless pulsatile signal
 uint8_t ppgAlgoCount = 0;    // Maxim calls since measurement start
@@ -1352,6 +1437,18 @@ void resetPpgDsp() {
   prevHr = 0;
   stableRun = 0;
   spo2Locked = false;
+  maxLedLevel = 0x3C;
+  // Zero telemetry-packed outputs so stale values from a previous session
+  // are never sent before the new measurement's first valid reading.
+  current_spo2 = 0;
+  spo2_hr = 0;
+  current_ppg_sqi = 0;
+  current_ptt_ms = 0;
+  current_dual_concordance = DUAL_INSUFFICIENT_DATA;
+  // Only clear current_hr when not in DUAL mode (ECG may own it).
+  if (sysState != MEASURE_DUAL) {
+    current_hr = 0;
+  }
 }
 
 void processSpO2AndHR(uint32_t redValue, uint32_t irValue, unsigned long t_n) {
@@ -1383,6 +1480,18 @@ void processSpO2AndHR(uint32_t redValue, uint32_t irValue, unsigned long t_n) {
       prevHr = 0;
       stableRun = 0;
       spo2Locked = false;
+      current_ptt_ms = 0;
+      if (maxLedLevel != 0x3C) {
+        maxLedLevel = 0x3C;
+#ifndef ENABLE_BENCH_SIM
+        if (maxFound && i2cMaxMutex &&
+            xSemaphoreTake(i2cMaxMutex, pdMS_TO_TICKS(15)) == pdTRUE) {
+          particleSensor.setPulseAmplitudeRed(0x3C);
+          particleSensor.setPulseAmplitudeIR(0x3C);
+          xSemaphoreGive(i2cMaxMutex);
+        }
+#endif
+      }
     }
     return;
   }
@@ -1406,9 +1515,14 @@ void processSpO2AndHR(uint32_t redValue, uint32_t irValue, unsigned long t_n) {
   ir_avg = (ir_avg * 0.96) + (irValue * 0.04);
 
   if (irValue < ir_avg - 1800) {
-    if (t_n - last_spo2_beat > 450) { // Refractory period: max 133 BPM
+    if (t_n - last_spo2_beat > 320) { // Refractory period: ~187 BPM ceiling
       last_spo2_beat = t_n;
       showHeartIcon = true;
+      if (sysState == MEASURE_DUAL) {
+        uint16_t ptt = computePttMs(lastEcgRPeakUs, (uint64_t)esp_timer_get_time());
+        if (ptt > 0)
+          current_ptt_ms = ptt;
+      }
     }
   } else {
     if (t_n - last_spo2_beat > 150)
@@ -1455,6 +1569,19 @@ void processSpO2AndHR(uint32_t redValue, uint32_t irValue, unsigned long t_n) {
     ppgAlgoCount++;
 
     current_ppg_sqi = computePpgSqi(irDc, (float)(irMax - irMin), (uint16_t)hrVal, ppgLowSignal, fingerPresent);
+
+#ifndef ENABLE_BENCH_SIM
+    if (maxFound && i2cMaxMutex) {
+      uint8_t nextLed = computePpgAgcLedLevel(irDc, redDc, maxLedLevel);
+      if (nextLed != maxLedLevel &&
+          xSemaphoreTake(i2cMaxMutex, pdMS_TO_TICKS(15)) == pdTRUE) {
+        maxLedLevel = nextLed;
+        particleSensor.setPulseAmplitudeRed(maxLedLevel);
+        particleSensor.setPulseAmplitudeIR(maxLedLevel);
+        xSemaphoreGive(i2cMaxMutex);
+      }
+    }
+#endif
 
     Serial.printf("[PPG] HR: %d bpm (valid=%d) | SpO2: %d%% (valid=%d) | R*100: %d | RedDC: %.0f | IrDC: %.0f | SQI: %u\n",
                   (int)hrVal, (int)hrValid, (int)spo2Val, (int)spo2Valid, (int)ratioVal, redDc, irDc, current_ppg_sqi);
@@ -1563,6 +1690,13 @@ void resetEcgHistory() {
 
 void core0TaskFunction(void *pvParameters) {
   int16_t raw_sample;
+  int16_t ecgSqiBuf[128] = {0};
+  uint8_t ecgSqiIdx = 0;
+  uint8_t ecgSqiCount = 0;
+#ifdef ENABLE_BENCH_SIM
+  unsigned long last_sim_ecg_ms = 0;
+  unsigned long last_sim_ppg_ms = 0;
+#endif
 
   // This task must also prove liveness to the watchdog: a locked I2C
   // bus (MAX30102/MLX90614) or a stuck queue receive here previously had
@@ -1574,8 +1708,29 @@ void core0TaskFunction(void *pvParameters) {
     unsigned long current_time = millis();
 
     if (sysState == MEASURE_ECG || sysState == MEASURE_DUAL) {
+      if (resetEcgSqiRequested) {
+        resetEcgSqiRequested = false;
+        ecgSqiIdx = 0;
+        ecgSqiCount = 0;
+        memset(ecgSqiBuf, 0, sizeof(ecgSqiBuf));
+      }
+#ifdef ENABLE_BENCH_SIM
+      bool gotEcgSample = false;
+      if (current_time - last_sim_ecg_ms >= 4) {
+        last_sim_ecg_ms = current_time;
+        leadOff = simLeadOff;
+        raw_sample = simGenerateEcgAdcSample((uint32_t)current_time, simHrBpm,
+                                             simProfile, simLeadOff);
+        currentECG = raw_sample;
+        gotEcgSample = true;
+      } else {
+        vTaskDelay(pdMS_TO_TICKS(1));
+      }
+      if (gotEcgSample) {
+#else
       if (xQueueReceive(ecgQueue, &raw_sample,
                         pdMS_TO_TICKS(sysState == MEASURE_DUAL ? 3 : 10))) {
+#endif
         // LEADS-OFF GATE:
         // Only suppress if voltage is completely railed/detached (noise)
         if (leadOff && (raw_sample <= 200 || raw_sample >= 3900)) {
@@ -1605,12 +1760,25 @@ void core0TaskFunction(void *pvParameters) {
           }
 
           double filtered = processECG_BaselineRemoval(clean);
+          bool prevBeatIcon = showHeartIcon;
           detectRPeak(filtered, current_time);
+          if (showHeartIcon && !prevBeatIcon) {
+            lastEcgRPeakUs = (uint64_t)esp_timer_get_time();
+          }
+
+          long s16Clamped = lround(filtered);
+          if (s16Clamped > 32767) s16Clamped = 32767;
+          if (s16Clamped < -32767) s16Clamped = -32767;
+          ecgSqiBuf[ecgSqiIdx] = (int16_t)s16Clamped;
+          ecgSqiIdx = (ecgSqiIdx + 1) & 127;
+          if (ecgSqiCount < 128) ecgSqiCount++;
 
           static uint8_t sqiDecimator = 0;
           if (++sqiDecimator >= 25) { // ~10 Hz update
             sqiDecimator = 0;
-            current_ecg_sqi = computeEcgSqi(fabs(f_fast - f_slow), last_peak_amp, last_rr_ms, leadOff);
+            current_ecg_sqi = computeEcgKurtosisSqi(
+                ecgSqiBuf, (int)ecgSqiCount, fabs(f_fast - f_slow),
+                last_peak_amp, last_rr_ms, leadOff);
             if (ecg_hr > 0 && spo2_hr > 0) {
               current_dual_concordance = verifyDualHeartRate(ecg_hr, spo2_hr, current_ecg_sqi, current_ppg_sqi);
             }
@@ -1636,7 +1804,12 @@ void core0TaskFunction(void *pvParameters) {
           }
 
           if (deviceConnected) {
-            int16_t transmit_val = (int16_t)filtered;
+            double bleClamped = filtered;
+            if (bleClamped > 32767.0)
+              bleClamped = 32767.0;
+            if (bleClamped < -32768.0)
+              bleClamped = -32768.0;
+            int16_t transmit_val = (int16_t)lround(bleClamped);
             ecgBleBuffer[ecgBleBufferIdx++] = (transmit_val & 0xFF);
             ecgBleBuffer[ecgBleBufferIdx++] = (transmit_val >> 8) & 0xFF;
             if (ecgBleBufferIdx >= 16) {
@@ -1654,6 +1827,19 @@ void core0TaskFunction(void *pvParameters) {
     }
 
     if (sysState == MEASURE_SPO2 || sysState == MEASURE_DUAL) {
+#ifdef ENABLE_BENCH_SIM
+      if (current_time - last_sim_ppg_ms >= 40) {
+        last_sim_ppg_ms = current_time;
+        uint32_t simRed = 0, simIr = 0;
+        simGeneratePpgSample((uint32_t)current_time, simHrBpm, simSpo2Pct,
+                             simLowPerfusion, simFingerPresent, &simRed,
+                             &simIr);
+        processSpO2AndHR(simRed, simIr, current_time);
+      }
+      if (sysState == MEASURE_SPO2) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+      }
+#else
       if (maxFound && i2cMaxMutex) {
         uint32_t redBatch[16];
         uint32_t irBatch[16];
@@ -1669,12 +1855,15 @@ void core0TaskFunction(void *pvParameters) {
           xSemaphoreGive(i2cMaxMutex);
         }
         for (uint8_t i = 0; i < nBatch; i++) {
-          processSpO2AndHR(redBatch[i], irBatch[i], current_time);
+          unsigned long sampleTimeMs =
+              current_time - (unsigned long)(nBatch - 1 - i) * 40UL;
+          processSpO2AndHR(redBatch[i], irBatch[i], sampleTimeMs);
         }
       }
       if (sysState == MEASURE_SPO2) {
         vTaskDelay(pdMS_TO_TICKS(10));
       }
+#endif
     } else if (sysState != MEASURE_ECG) {
       vTaskDelay(pdMS_TO_TICKS(50)); // Idle power savings
     }
@@ -1869,9 +2058,12 @@ void drawPageECG(unsigned long ms) {
     }
 
     // Zone 1 — Header (y=0..10): compact values so DUAL never collides with timer or low-batt
-    char hdrLeft[16];
+    char hdrLeft[20];
     if (sysState == MEASURE_DUAL) {
-      if (current_hr > 0 && current_spo2 > 0)
+      if (current_dual_concordance == DUAL_ELECTRICAL_NOISE ||
+          current_dual_concordance == DUAL_OPTICAL_NOISE) {
+        snprintf(hdrLeft, sizeof(hdrLeft), "NOISE HOLD STILL");
+      } else if (current_hr > 0 && current_spo2 > 0)
         snprintf(hdrLeft, sizeof(hdrLeft), "%uB %u%%", current_hr, current_spo2);
       else if (current_hr > 0)
         snprintf(hdrLeft, sizeof(hdrLeft), "%uB --%%", current_hr);
@@ -2006,6 +2198,14 @@ void drawPageTemp(unsigned long ms) {
   } else if (justCompleted(PAGE_TEMP, ms)) {
     drawCompleteCelebration(
         ms); // median-of-5 landed — make the fresh reading obvious
+  } else if (!mlxFound) {
+    display.setTextSize(1);
+    display.setCursor(0, 18);
+    display.print("Temp: --.- C");
+    display.setCursor(0, 30);
+    display.print("MLX90614 NOT FITTED");
+    display.setCursor(0, 42);
+    display.print("Optional sensor bay");
   } else {
     display.setTextSize(2);
     display.setCursor(20, 18);
@@ -2077,6 +2277,8 @@ void startSession(SystemState mode, PageState page, unsigned long durMs) {
   }
   measurementDuration = durMs;
   currentPage = page;
+  toastUntil = 0;
+  toastText[0] = 0;
   powerSensors(mode);
 }
 
@@ -2088,6 +2290,10 @@ void startSession(SystemState mode, PageState page, unsigned long durMs) {
 void finishMeasurement(unsigned long now) {
   bool hasReading = true;
   if (sysState == MEASURE_TEMP) {
+#ifdef ENABLE_BENCH_SIM
+    current_temp = simBodyTempC;
+    tempSampleCount = 0;
+#else
     if (mlxFound) {
       // Grab any remaining samples immediately rather than waiting out
       // the normal 100ms spacing — the reading window has already
@@ -2112,6 +2318,7 @@ void finishMeasurement(unsigned long now) {
     } else {
       hasReading = false;
     }
+#endif
   } else if (sysState == MEASURE_SPO2) {
     // Final result = MEDIAN of the last PPG_HISTORY_LEN accepted windows
     // (the steady tail of the session), NOT whatever the EMA happened to
@@ -2122,6 +2329,8 @@ void finishMeasurement(unsigned long now) {
     if (nHrHist >= 3)
       current_hr = (uint16_t)medianOfI32(hrHist, nHrHist);
     hasReading = (current_spo2 > 0);
+  } else if (sysState == MEASURE_ECG) {
+    hasReading = (ecg_hr > 0);
   } else if (sysState == MEASURE_DUAL) {
     // Finalize steady-tail SpO2 median during Dual Guardian sessions too;
     // fall back to PPG median HR only if ECG has not locked a valid rate.
@@ -2129,6 +2338,7 @@ void finishMeasurement(unsigned long now) {
       current_spo2 = (uint16_t)medianOfI32(spo2Hist, nSpo2Hist);
     if (ecg_hr == 0 && nHrHist >= 3)
       current_hr = (uint16_t)medianOfI32(hrHist, nHrHist);
+    hasReading = (current_spo2 > 0 || ecg_hr > 0);
   }
 
   if (hasReading) {
@@ -2301,6 +2511,15 @@ void core1TaskFunction(void *pvParameters) {
     }
 
     // Auxiliary I2C0 sensors polled exclusively on Core 1 (zero bus race with OLED/MLX)
+#ifdef ENABLE_BENCH_SIM
+    handleSimSerialCommand();
+    battery_percent = simBatteryPct;
+    current_battery_v = 3.3f + (simBatteryPct / 100.0f) * 0.9f;
+    envTempC = 28.4f;
+    envPressureHpa = 1013.2f;
+    envHumidityPct = 58.0f;
+    fallAlarmLatched = fallDetector.isFallLatched((uint32_t)current_time);
+#else
     if (mpuFound && (current_time - last_mpu_poll >= 20)) {
       last_mpu_poll = current_time;
       mpuPoll(current_time);
@@ -2309,6 +2528,7 @@ void core1TaskFunction(void *pvParameters) {
       last_bme_poll = current_time;
       bmePoll(current_time);
     }
+#endif
 
     // Measurement Timer State Machine
     if (sysState != SYS_IDLE) {
@@ -2524,6 +2744,8 @@ void core1TaskFunction(void *pvParameters) {
             fingerPresent)
           flags |= 0x20; // low perfusion — poor optical signal
         tx_telemetry[9] = flags;
+        tx_telemetry[10] = (uint8_t)(current_ptt_ms & 0xFF);
+        tx_telemetry[11] = (uint8_t)((current_ptt_ms >> 8) & 0xFF);
         tx_telemetry[14] = battery_percent;
         tx_telemetry[15] = (uint8_t)sysState;
         uint32_t up = (uint32_t)current_time;
@@ -2813,14 +3035,18 @@ void setup() {
   // Calibrate the ADC from the factory eFuse values. GPIO35 is ADC1_CH7;
   // 11 dB attenuation spans ~0..3.1 V at the pin, i.e. 0..6.2 V after the
   // divider — comfortably covering a 4.2 V cell.
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  analogSetPinAttenuation(BATTERY_PIN, ADC_ATTEN_DB_12);
+  pinMode(ECG_ANALOG_PIN, INPUT);
+  analogSetPinAttenuation(
+      ECG_ANALOG_PIN, ADC_ATTEN_DB_12); // 0..3.3V full-scale for 1.65V AD8232 baseline
+  esp_adc_cal_characterize(ADC_UNIT_1, ADC_ATTEN_DB_12, ADC_WIDTH_BIT_12, 1100,
+                           &adcChars); // DB_11 deprecated in core 3.x
+#else
   analogSetPinAttenuation(BATTERY_PIN, ADC_11db);
   pinMode(ECG_ANALOG_PIN, INPUT);
   analogSetPinAttenuation(
       ECG_ANALOG_PIN, ADC_11db); // 0..3.3V full-scale for 1.65V AD8232 baseline
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-  esp_adc_cal_characterize(ADC_UNIT_1, ADC_ATTEN_DB_12, ADC_WIDTH_BIT_12, 1100,
-                           &adcChars); // DB_11 deprecated in core 3.x
-#else
   esp_adc_cal_characterize(ADC_UNIT_1, ADC_ATTEN_DB_11, ADC_WIDTH_BIT_12, 1100,
                            &adcChars);
 #endif
@@ -2890,6 +3116,14 @@ void setup() {
 
   mlxFound = mlx.begin();
   maxFound = particleSensor.begin(I2C_MAX, I2C_SPEED_FAST);
+#ifdef ENABLE_BENCH_SIM
+  // Bench-sim build can run on a bare ESP32 DevKit with zero breakouts attached
+  mlxFound = true;
+  maxFound = true;
+  bmeFound = true;
+  mpuFound = true;
+  Serial.println("[BENCH SIM] Active: synthetic waveforms routed through live DSP");
+#endif
   Serial.printf("[I2C PROBE] MLX90614: %s | MAX30102: %s | BME280: %s | MPU6050: %s\n",
                 mlxFound ? "FOUND" : "ABSENT",
                 maxFound ? "FOUND" : "ABSENT",
